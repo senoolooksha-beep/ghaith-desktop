@@ -170,7 +170,7 @@ def run(server: str = "") -> dict:
     def _file_ops():
         from . import files
         tmp = Path(tempfile.mkdtemp(dir=str(Path.home())))
-        cfg = {"extra_roots": []}
+        cfg = {"extra_roots": [str(tmp)]}
         p = tmp / "a.txt"
         files.write_text(str(p), "سطر أول\nالأحمر\n", cfg)
         first = files.read_text(str(p), cfg)["text"]
