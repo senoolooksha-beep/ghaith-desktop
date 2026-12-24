@@ -124,7 +124,7 @@ def run(server: str = "") -> dict:
         real_base = c.base_dir
         c.base_dir = lambda: tmp
         try:
-            good = "ghi" + "A" * 40
+            good = "ghi" + "A" * 39
             cfg = c.default_config()
             cfg["server"] = "https://example.invalid"
             cfg["client_key"] = good
@@ -148,6 +148,44 @@ def run(server: str = "") -> dict:
         finally:
             c.base_dir = real_base
 
+    def _pc_api():
+        from . import pc
+        if not pc.IS_WINDOWS:
+            return True, "skipped (not windows)"
+        w, h = pc.screen_size()
+        x, y = pc.move(12, 12)
+        return (w > 0 and h > 0 and (x, y) == (12, 12),
+                "screen=%dx%d cursor=%s" % (w, h, (x, y)))
+
+    def _screenshot():
+        from . import pc, config
+        if not pc.IS_WINDOWS:
+            return True, "skipped (not windows)"
+        out = str(config.data_dir() / "selftest-shot.png")
+        info = pc.grab_screen(out)
+        head = open(out, "rb").read(8)
+        ok = head[:4] == b"\x89PNG" and info["bytes"] > 2000
+        return ok, "%dx%d %d bytes" % (info["width"], info["height"], info["bytes"])
+
+    def _file_ops():
+        from . import files
+        tmp = Path(tempfile.mkdtemp(dir=str(Path.home())))
+        cfg = {"extra_roots": []}
+        p = tmp / "a.txt"
+        files.write_text(str(p), "سطر أول\nالأحمر\n", cfg)
+        first = files.read_text(str(p), cfg)["text"]
+        info = files.replace_text(str(p), "الأحمر", "الأزرق", cfg)
+        after = p.read_text(encoding="utf-8")
+        baks = list(tmp.glob("a.txt.bak-*"))
+        files.make_dir(str(tmp / "sub"), cfg)
+        listing = files.list_dir(str(tmp), cfg)
+        outside = "/etc/hosts" if os.name != "nt" else "C:\\Windows\\System32\\drivers\\etc\\hosts"
+        blocked = not files.allowed(outside, cfg)
+        ok = ("الأحمر" in first and "الأزرق" in after and info["count"] == 1
+              and len(baks) == 1 and listing["count"] >= 2 and blocked)
+        return ok, ("replace=%s bak=%d entries=%d outside_blocked=%s"
+                    % ("الأزرق" in after, len(baks), listing["count"], blocked))
+
     def _health():
         if not server:
             return True, "skipped"
@@ -164,6 +202,9 @@ def run(server: str = "") -> dict:
     checks.append(_check("whitelist", _whitelist))
     checks.append(_check("job_stream", _job_stream))
     checks.append(_check("config_roundtrip", _config_roundtrip))
+    checks.append(_check("pc_api", _pc_api))
+    checks.append(_check("screenshot", _screenshot))
+    checks.append(_check("file_ops", _file_ops))
     checks.append(_check("gateway_health", _health))
 
     return {
