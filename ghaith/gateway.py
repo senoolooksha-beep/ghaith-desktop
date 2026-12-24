@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import base64
 import json
 import threading
 import urllib.error
@@ -82,6 +83,31 @@ class Gateway:
         k = self.key or ""
         return "X-Client-Key · %d حرف · آخره %s" % (len(k), k[-4:] if len(k) >= 4 else "----")
 
+    MAX_TEXT = 8000
+    MAX_IMAGE = 4 * 1024 * 1024
+
+    @staticmethod
+    def image_payload(path: str) -> dict:
+        """صورة جاهزة للإرسال: base64 خام + نوعها."""
+        with open(path, "rb") as fh:
+            raw = fh.read(Gateway.MAX_IMAGE + 1)
+        if len(raw) > Gateway.MAX_IMAGE:
+            raise GatewayError("الصورة أكبر من 4 ميجا. صغّرها الأول.")
+        low = path.lower()
+        if low.endswith(".png"):
+            mime = "image/png"
+        elif low.endswith((".jpg", ".jpeg")):
+            mime = "image/jpeg"
+        elif low.endswith(".webp"):
+            mime = "image/webp"
+        elif low.endswith(".gif"):
+            mime = "image/gif"
+        elif low.endswith(".bmp"):
+            mime = "image/bmp"
+        else:
+            mime = "image/png"
+        return {"data": base64.b64encode(raw).decode("ascii"), "mime": mime}
+
     def quick_check(self) -> str:
         """يتأكد إن المفتاح شغال برد حقيقي قصير. بيرفع GatewayError لو مش مقبول."""
         payload = {"message": "اختبار", "history": [], "system": "رد بكلمة واحدة: تم"}
@@ -96,12 +122,21 @@ class Gateway:
         system: str = "",
         on_delta=None,
         cancel: "threading.Event|None" = None,
+        image: dict = None,
     ) -> str:
         payload = {
-            "message": message,
+            "message": (message or "")[:self.MAX_TEXT],
             "history": list(history or []),
             "system": system or "",
         }
+        if image:
+            # الصور بتروح على /chat بس، لأن /chat/stream بيتجاهلها
+            payload["image"] = {"data": image.get("data", ""),
+                                "mime": image.get("mime", "image/png")}
+            data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            if cancel is not None and cancel.is_set():
+                raise Cancelled("اتلغى")
+            return self._post_chat("/chat", data, None, cancel)
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
 
         # بنجرب المسار المتدفق الأول، ولو مش موجود على السيرفر بنرجع للمسار العادي.
