@@ -57,8 +57,10 @@ class Gateway:
         h = {"User-Agent": UA, "Accept": "application/json, text/event-stream"}
         if json_body:
             h["Content-Type"] = "application/json; charset=utf-8"
+        # مفتاح العميل بيتبعت في X-Client-Key بس. لو اتبعت معاه Authorization
+        # السيرفر بيحاول يفكه توكن جلسة ويرفض الطلب.
         if self.key:
-            h["Authorization"] = "Bearer " + self.key
+            h["X-Client-Key"] = self.key
         return h
 
     def health(self, timeout: int = 20) -> dict:
