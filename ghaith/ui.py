@@ -13,7 +13,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox
 
-from . import bridge, config, gateway, jobs, router, secret
+from . import bridge, config, gateway, jobs, router
 
 # ------------------------------------------------------------------ الهوية البصرية
 BG = "#1c1d20"          # سطح الصفحة
@@ -353,6 +353,11 @@ class GhaithApp(tk.Tk):
             self.set_conn("ok", "متصل")
             return
         if not config.is_configured(self.cfg):
+            bad = (self.cfg.get("client_key") or "").strip()
+            if bad:
+                self.add_sys("المفتاح اللي في الملف مش صالح (%d حرف، لازم يبدأ بـghi "
+                             "ويكون %d حرف). الصق المفتاح الصح من الإعدادات."
+                             % (len(bad), config.KEY_LEN))
             self.open_settings(first_run=True)
         else:
             self.check_conn()
@@ -756,7 +761,7 @@ class GhaithApp(tk.Tk):
         dlg.grab_set()
 
         head = ("محتاج حاجتين عشان أشتغل: عنوان سيرفر غيث، ومفتاح غيث بتاعك.\n"
-                "هيتخزنوا على الجهاز ده بس، مشفّرين بحماية ويندوز."
+                "هيتخزنوا على الجهاز ده بس، في ملف data\\config.json جنب البرنامج."
                 if first_run else "بيانات الاتصال")
         tk.Label(dlg, text=head, bg=BG, fg=TEXT if first_run else MUTED, font=FONT_UI,
                  justify="right", anchor="e", wraplength=600).pack(fill="x", padx=28,
@@ -828,8 +833,14 @@ class GhaithApp(tk.Tk):
             if not srv.startswith("http"):
                 messagebox.showwarning("غيث", "عنوان السيرفر لازم يبدأ بـhttps://", parent=dlg)
                 return
+            if key and not config.key_ok(key):
+                messagebox.showwarning(
+                    "غيث",
+                    "المفتاح لازم يبدأ بـghi ويكون %d حرف. اللي لصقته %d حرف."
+                    % (config.KEY_LEN, len(key)), parent=dlg)
+                return
             self.cfg["server"] = srv
-            self.cfg["client_key"] = secret.protect(key)
+            self.cfg["client_key"] = key
             self.cfg["name"] = v_name.get().strip()
             config.save(self.cfg)
             dlg.destroy()
