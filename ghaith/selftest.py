@@ -93,6 +93,25 @@ def run(server: str = "") -> dict:
             rejected = True
         return rejected, "unknown_action_rejected=%s tmp_path_allowed=%s" % (rejected, allowed)
 
+    def _job_stream():
+        from . import jobs
+        lines, done = [], {}
+
+        def on_done(code, stopped):
+            done["code"] = code
+            done["stopped"] = stopped
+
+        argv = [sys.executable, "-c", "print('alpha'); print('beta')"]
+        job = jobs.Job(argv, str(Path.home()), on_line=lines.append, on_done=on_done)
+        job.start()
+        for _ in range(200):
+            if done:
+                break
+            import time as _t
+            _t.sleep(0.05)
+        ok = done.get("code") == 0 and lines[:2] == ["alpha", "beta"]
+        return ok, "lines=%s code=%s" % (lines[:3], done.get("code"))
+
     def _health():
         if not server:
             return True, "skipped"
@@ -107,6 +126,7 @@ def run(server: str = "") -> dict:
     checks.append(_check("detect_tools", _detect))
     checks.append(_check("command_builders", _commands))
     checks.append(_check("whitelist", _whitelist))
+    checks.append(_check("job_stream", _job_stream))
     checks.append(_check("gateway_health", _health))
 
     return {
