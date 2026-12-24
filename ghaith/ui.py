@@ -81,7 +81,7 @@ class GhaithApp(tk.Tk):
         self._margin = 60
         self._placeholder_on = False
 
-        self.title("غيث")
+        self.title("غيث %s" % config.VERSION)
         self.configure(bg=BG)
         self.geometry("1000x690+4+4" if demo else "1060x720+40+40")
         self.minsize(880, 560)
@@ -407,12 +407,25 @@ class GhaithApp(tk.Tk):
         self.set_conn("wait", "بيتحقق…")
 
         def work():
+            gw = gateway.Gateway(self.cfg.get("server"), self.cfg.get("client_key"))
             try:
-                gw = gateway.Gateway(self.cfg.get("server"), self.cfg.get("client_key"))
                 h = gw.health()
-                self.q.put(("conn", "ok", "متصل" if h.get("ok") else "رد غريب"))
+                if not h.get("ok"):
+                    self.q.put(("conn", "bad", "رد غريب"))
+                    return
             except Exception as e:
                 self.q.put(("conn", "bad", str(e)[:48]))
+                return
+            # فحص حقيقي للمفتاح: السيرفر بيرد على /health من غير مفتاح،
+            # فمن غير النداء ده البرنامج بيقول "متصل" ومفتاحه غلط.
+            try:
+                gw.quick_check()
+                self.q.put(("conn", "ok", "متصل"))
+            except Exception:
+                self.q.put(("conn", "bad", "المفتاح مش مقبول"))
+                self.q.put(("sys_line",
+                            "المفتاح مش مقبول. الملف اللي بيتقرا منه: %s"
+                            % config.used_config_path()))
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -499,11 +512,14 @@ class GhaithApp(tk.Tk):
                     self._finish_reply(item[1], item[2])
                 elif kind == "conn":
                     self.set_conn(item[1], item[2])
+                elif kind == "sys_line":
+                    self.add_sys(item[1])
                 elif kind == "test_result":
                     label = getattr(self, "_test_label", None)
                     if label is not None:
+                        colour = MUTED if item[1] is None else (OK if item[1] else DANGER)
                         try:
-                            label.configure(text=item[2], fg=OK if item[1] else DANGER)
+                            label.configure(text=item[2], fg=colour)
                         except Exception:
                             pass
                 elif kind == "job_line":
@@ -735,7 +751,7 @@ class GhaithApp(tk.Tk):
         dlg = tk.Toplevel(self)
         dlg.title("إعدادات غيث")
         dlg.configure(bg=BG)
-        dlg.geometry("660x470" if first_run else "660x430")
+        dlg.geometry("680x500" if first_run else "680x460")
         dlg.transient(self)
         dlg.grab_set()
 
@@ -765,9 +781,13 @@ class GhaithApp(tk.Tk):
         v_key = row("مفتاح غيث", "key", secret.unprotect(self.cfg.get("client_key", "")))
         v_name = row("اسمك", "name", self.cfg.get("name", ""))
 
-        tk.Label(dlg, text="المفتاح بيبدأ بـghi، بتجيبه من صفحة /admin على نفس السيرفر.",
-                 bg=BG, fg=DIM, font=FONT_META, anchor="e", wraplength=600).pack(
-            fill="x", padx=28, pady=(8, 0))
+        used = config.used_config_path()
+        tail = (v_key.get().strip() or "")[-4:]
+        info = tk.Label(
+            dlg,
+            text="المفتاح: ••••%s\nملف الإعدادات: %s" % (tail or "----", used),
+            bg=BG, fg=DIM, font=FONT_META, anchor="e", justify="right", wraplength=600)
+        info.pack(fill="x", padx=28, pady=(8, 0))
 
         test = tk.Label(dlg, text="", bg=BG, fg=MUTED, font=FONT_UI, anchor="e",
                         wraplength=600)
@@ -777,17 +797,26 @@ class GhaithApp(tk.Tk):
         btns.pack(fill="x", padx=28, pady=18)
 
         def do_test():
-            test.configure(text="بيجرب…", fg=MUTED)
+            test.configure(text="بيجرب السيرفر…", fg=MUTED)
             srv, key = v_server.get().strip(), v_key.get().strip()
             self._test_label = test
 
             def work():
+                gw = gateway.Gateway(srv, key)
                 try:
-                    gateway.Gateway(srv, key).health()
-                    self.q.put(("conn", "ok", "متصل"))
-                    self.q.put(("test_result", True, "السيرفر شغال"))
+                    gw.health()
                 except Exception as e:
-                    self.q.put(("test_result", False, str(e)))
+                    self.q.put(("conn", "bad", "السيرفر مش راد"))
+                    self.q.put(("test_result", False, "السيرفر مش راد: %s" % e))
+                    return
+                self.q.put(("test_result", None, "السيرفر شغال · بيجرب المفتاح…"))
+                try:
+                    gw.quick_check()
+                    self.q.put(("conn", "ok", "متصل"))
+                    self.q.put(("test_result", True, "السيرفر شغال · المفتاح مقبول"))
+                except Exception as e:
+                    self.q.put(("conn", "bad", "المفتاح مش مقبول"))
+                    self.q.put(("test_result", False, "السيرفر شغال · المفتاح مش مقبول: %s" % e))
 
             threading.Thread(target=work, daemon=True).start()
 
@@ -810,7 +839,7 @@ class GhaithApp(tk.Tk):
                              bd=0, highlightthickness=0, padx=22, pady=8,
                              activebackground="#d6d7dc", command=save, cursor="hand2")
         save_btn.pack(side="right")
-        tb = tk.Label(btns, text="اختبر الاتصال", bg=BG, fg=MUTED, font=FONT_UI)
+        tb = tk.Label(btns, text="اختبر المفتاح", bg=BG, fg=MUTED, font=FONT_UI)
         tb.pack(side="right", padx=16)
         hover(tb, BG, SURFACE)
         tb.bind("<Button-1>", lambda e: do_test())
