@@ -28,12 +28,12 @@ def _selftest(out_path: str = "", server: str = "") -> int:
 
 
 def _gui(demo: bool, autoclose: int, out_path: str, demo_action: str = "",
-         demo_run: bool = False) -> int:
+         demo_run: bool = False, demo_pc: str = "", demo_files: bool = False) -> int:
     from ghaith import config, ui
 
     cfg = config.load()
     app = ui.GhaithApp(cfg, demo=demo, autoclose_ms=autoclose, demo_action=demo_action,
-                       demo_run=demo_run)
+                       demo_run=demo_run, demo_pc=demo_pc, demo_files=demo_files)
     if out_path:
         try:
             with open(out_path, "w", encoding="utf-8") as fh:
@@ -55,13 +55,16 @@ def main(argv=None) -> int:
     ap.add_argument("--autoclose", type=int, default=0, help="يقفل بعد كذا مللي ثانية")
     ap.add_argument("--demo-action", default="", help="يفتح نافذة تأكيد أمر للتجربة")
     ap.add_argument("--demo-run", action="store_true", help="يشغّل أمر تجريبي ويبعت مخرجاته")
+    ap.add_argument("--demo-pc", default="", help="يفتح حوار حركة كمبيوتر للتجربة")
+    ap.add_argument("--demo-files", action="store_true", help="يفتح حوار تعديل ملف للتجربة")
     args = ap.parse_args(argv)
 
     if args.selftest:
         return _selftest(args.out, args.server)
 
     try:
-        return _gui(args.demo, args.autoclose, args.out, args.demo_action, args.demo_run)
+        return _gui(args.demo, args.autoclose, args.out, args.demo_action, args.demo_run,
+                    args.demo_pc, args.demo_files)
     except Exception:
         detail = traceback.format_exc()
         try:
