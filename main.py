@@ -28,12 +28,14 @@ def _selftest(out_path: str = "", server: str = "") -> int:
 
 
 def _gui(demo: bool, autoclose: int, out_path: str, demo_action: str = "",
-         demo_run: bool = False, demo_pc: str = "", demo_files: bool = False) -> int:
+         demo_run: bool = False, demo_pc: str = "", demo_files: bool = False,
+         demo_tool: bool = False) -> int:
     from ghaith import config, ui
 
     cfg = config.load()
     app = ui.GhaithApp(cfg, demo=demo, autoclose_ms=autoclose, demo_action=demo_action,
-                       demo_run=demo_run, demo_pc=demo_pc, demo_files=demo_files)
+                       demo_run=demo_run, demo_pc=demo_pc, demo_files=demo_files,
+                       demo_tool=demo_tool)
     if out_path:
         try:
             with open(out_path, "w", encoding="utf-8") as fh:
@@ -57,6 +59,7 @@ def main(argv=None) -> int:
     ap.add_argument("--demo-run", action="store_true", help="يشغّل أمر تجريبي ويبعت مخرجاته")
     ap.add_argument("--demo-pc", default="", help="يفتح حوار حركة كمبيوتر للتجربة")
     ap.add_argument("--demo-files", action="store_true", help="يفتح حوار تعديل ملف للتجربة")
+    ap.add_argument("--demo-tool", action="store_true", help="يعرض نافذة تأكيد أداة الموديل")
     args = ap.parse_args(argv)
 
     if args.selftest:
@@ -64,7 +67,7 @@ def main(argv=None) -> int:
 
     try:
         return _gui(args.demo, args.autoclose, args.out, args.demo_action, args.demo_run,
-                    args.demo_pc, args.demo_files)
+                    args.demo_pc, args.demo_files, args.demo_tool)
     except Exception:
         detail = traceback.format_exc()
         try:
