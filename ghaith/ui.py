@@ -7,13 +7,14 @@ from __future__ import annotations
 
 import queue
 import sys
+import subprocess
 import threading
 import time
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox
 
-from . import bridge, config, gateway, godot, jobs, router
+from . import bridge, config, gateway, godot, jobs, router, tools as toolset
 from . import files as filesmod
 from . import pc
 
@@ -66,7 +67,8 @@ def rounded(canvas, x1, y1, x2, y2, r, **kw):
 class GhaithApp(tk.Tk):
     def __init__(self, cfg: dict, demo: bool = False, autoclose_ms: int = 0,
                  demo_action: str = "", demo_run: bool = False,
-                 demo_pc: str = "", demo_files: bool = False):
+                 demo_pc: str = "", demo_files: bool = False,
+                 demo_tool: bool = False):
         super().__init__()
         self.cfg = cfg
         self.demo = demo
@@ -74,6 +76,7 @@ class GhaithApp(tk.Tk):
         self.demo_run = demo_run
         self.demo_pc = demo_pc
         self.demo_files = demo_files
+        demo_tool = demo_tool
         self.q = queue.Queue()
         self.history = []
         self.busy = False
@@ -117,6 +120,10 @@ class GhaithApp(tk.Tk):
                 self.after(1400, lambda: self.open_file_action("replace", {
                     "path": str(Path.home() / "Desktop" / "notes.txt"),
                     "old": "الأحمر", "new": "الأزرق"}))
+            if demo_tool:
+                self.after(1400, lambda: self._on_tool_calls(gateway.ToolCalls([{
+                    "id": "call_demo", "name": "screenshot", "args": {},
+                    "thought_signature": ""}])))
             if demo_action == "godot_new":
                 self.after(1300, lambda: self.open_godot_new({
                     "name": "لعبة القطة",
@@ -591,12 +598,220 @@ class GhaithApp(tk.Tk):
         except Exception as e:
             self.add_err("مقدرتش أجهّز الأمر: %s" % e)
 
+    # ------------------------------------------------------- تنفيذ أدوات الموديل
+    def _on_tool_calls(self, calls):
+        self._set_busy(False)
+        self.lbl_conn.configure(text="متصل")
+        if self._stream_open:
+            self._append("\n")
+            self._stream_open = False
+        if not calls or not calls.calls:
+            self.add_err("الموديل طلب أداة مش مفهومة.")
+            return
+        call = calls.calls[0]
+        name = call.get("name", "")
+        args = call.get("args") or {}
+        label = toolset.LABELS.get(name, name)
+        line = "غيث عايز ينفّذ على جهازك: %s" % label
+        det = toolset.summary(name, args)
+        if det:
+            line += " — %s" % det
+        self.add_sys(line)
+        if name not in toolset.BY_NAME:
+            self.add_err("الأداة دي مش معروفة هنا: %s" % name)
+            self._send_tool_result(call, {"ok": False, "error": "unknown tool"})
+            return
+        self._tool_confirm(call)
+
+    def _tool_confirm(self, call):
+        name = call.get("name", "")
+        args = call.get("args") or {}
+        dlg = tk.Toplevel(self)
+        dlg.title("تأكيد أمر من غيث")
+        dlg.configure(bg=BG)
+        dlg.geometry("760x520")
+        dlg.transient(self)
+        dlg.grab_set()
+
+        tk.Label(dlg, text=toolset.LABELS.get(name, name), bg=BG, fg=TEXT,
+                 font=FONT_TITLE, anchor="e").pack(fill="x", padx=26, pady=(20, 2))
+        tk.Label(dlg, text="الموديل طلب الأمر ده على جهازك. راجعه قبل ما تأكد.",
+                 bg=BG, fg=DIM, font=FONT_META, anchor="e",
+                 wraplength=700).pack(fill="x", padx=26)
+
+        box = tk.Frame(dlg, bg=SURFACE_2)
+        box.pack(fill="both", expand=True, padx=26, pady=(12, 0))
+        body = tk.Text(box, height=12, bg=SURFACE_2, fg="#d5d7dc", font=FONT_MONO,
+                       bd=0, highlightthickness=0, padx=14, pady=12, wrap="word")
+        body.pack(fill="both", expand=True)
+        pretty = "\n".join("%s = %s" % (k, v) for k, v in args.items()) or "(مفيش بنود)"
+        body.insert("1.0", pretty)
+        body.configure(state="disabled")
+
+        btns = tk.Frame(dlg, bg=BG)
+        btns.pack(fill="x", padx=26, pady=16)
+
+        def go():
+            dlg.destroy()
+            self._run_tool(call)
+
+        def skip():
+            dlg.destroy()
+            self.add_sys("رفضت الأمر، ومفيش حاجة اتنفذت.")
+            self._send_tool_result(call, {"ok": False, "error": "المستخدم رفض التنفيذ"})
+
+        run_btn = tk.Button(btns, text="تنفيذ", bg=INVERT, fg=INVERT_TEXT, font=FONT_UI_B,
+                            bd=0, highlightthickness=0, padx=22, pady=8,
+                            activebackground="#d6d7dc", activeforeground=INVERT_TEXT,
+                            command=go, cursor="hand2")
+        run_btn.pack(side="right")
+        cancel = tk.Label(btns, text="إلغاء", bg=BG, fg=MUTED, font=FONT_UI)
+        cancel.pack(side="right", padx=16)
+        hover(cancel, BG, SURFACE)
+        cancel.bind("<Button-1>", lambda e: skip())
+        dlg.bind("<Escape>", lambda e: skip())
+
+    def _run_tool(self, call):
+        self._set_busy(True)
+        self.lbl_conn.configure(text="شغال…")
+
+        def work():
+            try:
+                result = self._exec_tool(call.get("name", ""), call.get("args") or {})
+            except Exception as e:
+                result = {"ok": False, "error": "%s: %s" % (type(e).__name__, e)}
+            self.q.put(("tool_done", call, result))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _send_tool_result(self, call, result):
+        payload = {"id": call.get("id", ""), "name": call.get("name", ""),
+                   "args": call.get("args") or {},
+                   "thought_signature": call.get("thought_signature", ""),
+                   "result": result}
+        self._start_reply("", tool_results=[payload])
+
+    def _exec_tool(self, name, args):
+        """تنفيذ الأداة على الجهاز. بيرجع dict فيه ok و output."""
+        a = dict(args or {})
+        if name == "screenshot":
+            if not self._cap_check():
+                return {"ok": False, "error": "اتلغى"}
+            path = str(config.data_dir() / ("shot-%s.png" % time.strftime("%H%M%S")))
+            info = pc.grab_screen(path)
+            self.show_image(path, "صورة الشاشة (%dx%d)" % (info["width"], info["height"]))
+            self._log("صورة شاشة اتحفظت: %s" % path)
+            return {"ok": True, "output": "screenshot %dx%d shown in chat"
+                    % (info["width"], info["height"])}
+        if name == "mouse_move":
+            if not self._cap_check():
+                return {"ok": False, "error": "اتلغى"}
+            px, py = pc.move(int(a.get("x", 0)), int(a.get("y", 0)))
+            self._log("الماوس اتحرك لـ (%d, %d)" % (px, py))
+            return {"ok": True, "output": "pointer at %d,%d" % (px, py)}
+        if name == "mouse_click":
+            if not self._cap_check():
+                return {"ok": False, "error": "اتلغى"}
+            btn = "right" if str(a.get("button", "left")) == "right" else "left"
+            double = bool(a.get("double"))
+            pc.click(btn, double)
+            self._log("كليك %s %s" % (btn, "مرتين" if double else "مرة"))
+            return {"ok": True, "output": "clicked %s%s" % (btn, " twice" if double else "")}
+        if name == "type_text":
+            if not self._cap_check():
+                return {"ok": False, "error": "اتلغى"}
+            n = pc.type_text(str(a.get("text", "")))
+            self._log("كتب %d حرف" % n)
+            return {"ok": True, "output": "typed %d characters" % n}
+        if name == "press_keys":
+            if not self._cap_check():
+                return {"ok": False, "error": "اتلغى"}
+            pc.press_keys(str(a.get("combo", "")))
+            self._log("ضغط %s" % a.get("combo", ""))
+            return {"ok": True, "output": "pressed %s" % a.get("combo", "")}
+        if name == "open_path":
+            pc.open_path(str(a.get("path", "")))
+            self._log("فتح: %s" % a.get("path", ""))
+            return {"ok": True, "output": "opened %s" % a.get("path", "")}
+        if name == "read_file":
+            d = filesmod.read_text(str(a.get("path", "")), self.cfg)
+            self.add_sys("محتوى %s:" % Path(d["path"]).name)
+            self._append(d["text"][:20000] + "\n", ("cmd",))
+            self._log("قرا الملف %s (%d بايت)" % (d["path"], d["size"]))
+            return {"ok": True, "output": d["text"][:6000]}
+        if name == "write_file":
+            info = filesmod.write_text(str(a.get("path", "")), str(a.get("content", "")),
+                                       self.cfg)
+            self._log("كتب الملف %s (%d بايت)" % (info["path"], info["bytes"]))
+            return {"ok": True, "output": "wrote %d bytes to %s"
+                    % (info["bytes"], info["path"])}
+        if name == "replace_text":
+            info = filesmod.replace_text(str(a.get("path", "")), str(a.get("old", "")),
+                                         str(a.get("new", "")), self.cfg)
+            self._log("استبدل %d مرة في %s" % (info["count"], Path(info["path"]).name))
+            return {"ok": True, "output": "replaced %d occurrence(s)" % info["count"]}
+        if name == "make_dir":
+            info = filesmod.make_dir(str(a.get("path", "")), self.cfg)
+            self._log("عمل فولدر %s" % info["path"])
+            return {"ok": True, "output": "created %s" % info["path"]}
+        if name == "list_dir":
+            d = filesmod.list_dir(str(a.get("path", "")), self.cfg)
+            names = [("[dir] " if it["dir"] else "") + it["name"] for it in d["items"][:60]]
+            self.add_sys("محتوى %s:" % d["path"])
+            for n in names:
+                self._append(n + "\n", ("out",))
+            self._log("عرض فولدر %s (%d عنصر)" % (d["path"], d["count"]))
+            return {"ok": True, "output": "\n".join(names)[:4000], "count": d["count"]}
+        if name == "godot_new":
+            tpl = str(a.get("template") or "2d")
+            info = godot.new_project(self.cfg, str(a.get("dir") or ""),
+                                     str(a.get("name") or ""), tpl)
+            self.add_sys("المشروع اتعمل: %s" % info["dir"])
+            for f in info["tree"]:
+                self._append("  %s\n" % f, ("out",))
+            self._log("عمل مشروع جودوت «%s» (%d ملف)" % (info["name"], len(info["files"])))
+            out = "project created at %s\nfiles: %s" % (info["dir"], ", ".join(info["tree"]))
+            if self.tools.get("godot"):
+                try:
+                    built = bridge.build("open_godot", {"project": info["dir"]}, self.tools)
+                    proc = subprocess.Popen(built["argv"], cwd=built.get("cwd") or None)
+                    out += "\nopened in Godot (pid %d)" % proc.pid
+                except Exception as e:
+                    out += "\ncould not open Godot: %s" % e
+            return {"ok": True, "output": out}
+        if name == "godot_add":
+            kind = str(a.get("kind") or "scene")
+            if kind == "script":
+                info = godot.add_script(self.cfg, str(a.get("project") or ""),
+                                        str(a.get("name") or ""))
+            else:
+                info = godot.add_scene(self.cfg, str(a.get("project") or ""),
+                                       str(a.get("name") or ""))
+            self.add_sys("اتضاف: %s" % info["path"])
+            self._log("ضاف %s في مشروع جودوت" % Path(info["path"]).name)
+            return {"ok": True, "output": "created %s" % info["path"]}
+        if name in ("open_godot", "open_blend", "render_frames", "run_blender_script"):
+            action = {"open_godot": "open_godot", "open_blend": "open_blend",
+                      "render_frames": "render",
+                      "run_blender_script": "run_script"}[name]
+            params = {"project": a.get("project"), "blend": a.get("blend"),
+                      "script": a.get("script"), "start": a.get("start", 1),
+                      "end": a.get("end", 1)}
+            params = {k: v for k, v in params.items() if v not in (None, "")}
+            built = bridge.build(action, params, self.tools)
+            proc = subprocess.Popen(built["argv"], cwd=built.get("cwd") or None,
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            self._log("شغّل: %s" % built["label"])
+            return {"ok": True, "output": "started (pid %d): %s"
+                    % (proc.pid, built["label"])}
+        return {"ok": False, "error": "الأداة مش معروفة: %s" % name}
+
     def _set_busy(self, busy: bool):
         self.busy = busy
         self._busy = busy
         self._draw_composer()
 
-    def _start_reply(self, text, image=None):
+    def _start_reply(self, text, image=None, tool_results=None):
         self._set_busy(True)
         self._append("غيث · %s\n" % self._now(), ("g_label",))
         self._stream_open = True
@@ -610,8 +825,12 @@ class GhaithApp(tk.Tk):
         def work():
             try:
                 reply = gw.chat(text, hist, system, lambda c: self.q.put(("delta", c)),
-                                self.cancel_evt, image=image)
-                self.q.put(("reply_done", reply, None))
+                                self.cancel_evt, image=image,
+                                tools=toolset.TOOLS, tool_results=tool_results)
+                if isinstance(reply, gateway.ToolCalls):
+                    self.q.put(("tool_call", reply))
+                else:
+                    self.q.put(("reply_done", reply, None))
             except gateway.Cancelled:
                 self.q.put(("reply_done", "", "stopped"))
             except Exception as e:
@@ -645,6 +864,8 @@ class GhaithApp(tk.Tk):
                         self._append("غيث · %s\n" % self._now(), ("g_label",))
                         self._stream_open = True
                     self._append(shape(item[1]), ("g_text",))
+                elif kind == "tool_call":
+                    self._on_tool_calls(item[1])
                 elif kind == "reply_done":
                     self._finish_reply(item[1], item[2])
                 elif kind == "conn":
@@ -666,6 +887,15 @@ class GhaithApp(tk.Tk):
                     self._append(item[1] + "\n", ("out",))
                 elif kind == "job_done":
                     self._job_done(item[1], item[2], item[3])
+                elif kind == "tool_done":
+                    call, result = item[1], item[2]
+                    self._set_busy(False)
+                    self.lbl_conn.configure(text="متصل")
+                    if result.get("ok"):
+                        self._log("خلص: %s" % str(result.get("output", ""))[:200])
+                    else:
+                        self.add_err("مقدرتش أنفّذ: %s" % result.get("error", ""))
+                    self._send_tool_result(call, result)
                 elif kind == "tools":
                     self._apply_tools(item[1])
         except queue.Empty:
