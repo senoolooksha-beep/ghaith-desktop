@@ -12,7 +12,7 @@ from pathlib import Path
 
 APP_NAME = "GhaithDesktop"
 APP_TITLE = "غيث"
-VERSION = "1.0.5"
+VERSION = "1.1.0"
 DEFAULT_SERVER = "https://senoo99000.pythonanywhere.com"
 
 DEFAULT_SYSTEM = (
@@ -59,6 +59,7 @@ def default_config() -> dict:
         "name": "",
         "system": "",
         "last_tools": {},
+        "extra_roots": [],
     }
 
 
@@ -131,13 +132,14 @@ def system_prompt(cfg: dict) -> str:
     return DEFAULT_SYSTEM.format(name=name)
 
 
-KEY_LEN = 43
+KEY_MIN = 20
+KEY_MAX = 128
 
 
 def key_ok(key: str) -> bool:
-    """مفتاح غيث الحقيقي 43 حرف ويبدأ بـghi."""
+    """مفتاح غيث بيبدأ بـghi وطوله معقول (الطول بيختلف من مفتاح لمفتاح)."""
     key = (key or "").strip()
-    return key.startswith("ghi") and len(key) == KEY_LEN
+    return key.startswith("ghi") and KEY_MIN <= len(key) <= KEY_MAX
 
 
 def is_configured(cfg: dict) -> bool:
