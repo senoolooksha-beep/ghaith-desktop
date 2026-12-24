@@ -205,6 +205,50 @@ def run(server: str = "") -> dict:
     checks.append(_check("pc_api", _pc_api))
     checks.append(_check("screenshot", _screenshot))
     checks.append(_check("file_ops", _file_ops))
+    def _router():
+        import tempfile
+        from pathlib import Path
+        from . import router
+        base = Path(tempfile.mkdtemp())
+        (base / "notes.txt").write_text("x", encoding="utf-8")
+        proj = base / "مشروع المدرسة"
+        proj.mkdir()
+        (proj / "project.godot").write_text("config_version=5\n", encoding="utf-8")
+        cfg = {"extra_roots": [str(base)]}
+        cases = [("صوّر الشاشة", "shot"), ("دوس كليك يمين", "click"),
+                 ("اقرا ملف notes.txt", "read"),
+                 ("افتح مشروع جودوت بتاع المدرسة", "open_godot"),
+                 ("اعمل مشروع جودوت جديد اسمه لعبة", "godot_new"),
+                 ("ايه الاخبار النهاردة", None)]
+        got = {}
+        for text, want in cases:
+            r = router.detect(text, {}, cfg)
+            key = None if not r else (r.get("which") or r.get("action"))
+            got[text] = key
+            if key != want:
+                return False, "«%s» → %s (المتوقع %s)" % (text, key, want)
+        return True, got
+
+    checks.append(_check("router", _router))
+
+    def _godot():
+        import tempfile
+        from pathlib import Path
+        from . import godot
+        base = Path(tempfile.mkdtemp())
+        cfg = {"extra_roots": [str(base)]}
+        info = godot.new_project(cfg, str(base), "لعبة تجربة", "player")
+        root = Path(info["dir"])
+        cfg_txt = (root / "project.godot").read_text(encoding="utf-8")
+        scene = (root / "scenes" / "main.tscn").read_text(encoding="utf-8")
+        script = (root / "scripts" / "main.gd").read_text(encoding="utf-8")
+        ok = ("config_version=5" in cfg_txt and "4.7" in cfg_txt
+              and "gd_scene" in scene and "CharacterBody2D" in scene
+              and "extends Node2D" in script)
+        return ok, "files=%d tree=%s" % (len(info["files"]), info["tree"])
+
+    checks.append(_check("godot_project", _godot))
+
     checks.append(_check("gateway_health", _health))
 
     return {
