@@ -1,0 +1,77 @@
+name: build-windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pyinstaller==6.*
+
+      - name: Fake Blender and Godot on the Desktop
+        shell: pwsh
+        run: |
+          $desktop = Join-Path $env:USERPROFILE 'Desktop'
+          $bdir = Join-Path $desktop 'Blender 4.2'
+          New-Item -ItemType Directory -Force -Path $bdir | Out-Null
+          Set-Content -Path (Join-Path $bdir 'blender.exe') -Value 'fake-blender'
+          Set-Content -Path (Join-Path $desktop 'Godot_v4.2-stable_win64.exe') -Value 'fake-godot'
+          Get-ChildItem $desktop | Select-Object Name
+
+      - name: Build one-file exe
+        run: |
+          pyinstaller --noconfirm --clean --onefile --windowed --name GhaithDesktop `
+            --paths . --add-data "assets;assets" --icon assets/ghaith.ico main.py
+
+      - name: Self-test the built exe
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath .\dist\GhaithDesktop.exe `
+            -ArgumentList '--selftest','--out','selftest.json','--server','https://senoo99000.pythonanywhere.com' `
+            -Wait -PassThru
+          Get-Content selftest.json
+          $r = Get-Content selftest.json -Raw | ConvertFrom-Json
+          if (-not $r.ok) { throw "selftest failed" }
+          if ($p.ExitCode -ne 0) { throw "exit code $($p.ExitCode)" }
+
+      - name: Launch the GUI and capture a screenshot
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath .\dist\GhaithDesktop.exe -ArgumentList '--demo' -PassThru
+          Start-Sleep -Seconds 10
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("$PWD\window.png")
+          $g.Dispose(); $bmp.Dispose()
+          $alive = -not $p.HasExited
+          $title = (Get-Process -Id $p.Id).MainWindowTitle
+          "alive=$alive title=$title"
+          if ($p.HasExited) { $p | Stop-Process -Force; throw "app exited early" }
+          Stop-Process -Id $p.Id -Force
+          if (-not (Test-Path window.png)) { throw "no screenshot" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GhaithDesktop-windows
+          path: |
+            dist/GhaithDesktop.exe
+            window.png
+            selftest.json
+          if-no-files-found: error
