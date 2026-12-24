@@ -1,6 +1,7 @@
 """فحص ذاتي بيتشغل من الـexe نفسه (على ويندوز أو لينكس)."""
 from __future__ import annotations
 
+import json
 import os
 import platform
 import sys
@@ -117,22 +118,33 @@ def run(server: str = "") -> dict:
         return ok, "lines=%s code=%s" % (got, done.get("code"))
 
     def _config_roundtrip():
-        """المفتاح بيتخزن مشفّر وبيترجع مقروء. الغلطة هنا كانت بتخلي كل الطلبات 401."""
+        """المفتاح بيتخزن نص عادي، بيترجع زي ما هو، وأي بلوب قديم بيترفض."""
         from . import config as c
         tmp = Path(tempfile.mkdtemp(dir=str(Path.home())))
         real_base = c.base_dir
         c.base_dir = lambda: tmp
         try:
+            good = "ghi" + "A" * 40
             cfg = c.default_config()
             cfg["server"] = "https://example.invalid"
-            cfg["client_key"] = "ghi_selftest_roundtrip_0001"
+            cfg["client_key"] = good
             c.save(cfg)
             raw = (tmp / "data" / "config.json").read_text(encoding="utf-8")
             back = c.load()
-            stored_plain = "ghi_selftest_roundtrip_0001" in raw
-            same = back["client_key"] == cfg["client_key"]
-            return (same and not stored_plain,
-                    "stored_plain=%s loaded_plain=%s" % (stored_plain, same))
+            stored_plain = good in raw
+            same = back["client_key"] == good
+            valid = c.key_ok(back["client_key"])
+            blob = "dpapi:" + "Q" * 264
+            blob_rejected = not c.key_ok(blob)
+            bad_cfg = dict(cfg)
+            bad_cfg["client_key"] = blob
+            c.save(bad_cfg)
+            (tmp / "data" / "config.default.json").write_text(
+                json.dumps(dict(cfg), ensure_ascii=False), encoding="utf-8")
+            recovered = c.load()["client_key"] == good
+            ok = stored_plain and same and valid and blob_rejected and recovered
+            return ok, ("stored_plain=%s same=%s valid=%s blob_rejected=%s default_recovered=%s"
+                        % (stored_plain, same, valid, blob_rejected, recovered))
         finally:
             c.base_dir = real_base
 
