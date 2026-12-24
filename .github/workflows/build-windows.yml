@@ -19,7 +19,7 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install pyinstaller==6.*
 
-      - name: Fake Blender, Godot and a project file on the Desktop
+      - name: Fake Blender, Godot and sample files on the Desktop
         shell: pwsh
         run: |
           $desktop = Join-Path $env:USERPROFILE 'Desktop'
@@ -28,6 +28,13 @@ jobs:
           Set-Content -Path (Join-Path $bdir 'blender.exe') -Value 'fake-blender'
           Set-Content -Path (Join-Path $desktop 'Godot_v4.2-stable_win64.exe') -Value 'fake-godot'
           Set-Content -Path (Join-Path $desktop 'school.blend') -Value 'fake-blend'
+          @'
+          خطة الفريق
+          ===========
+          الفريق: الأحمر
+          المدرب: مؤقت
+          عدد اللاعيبة: 11
+          '@ | Set-Content -Path (Join-Path $desktop 'notes.txt') -Encoding UTF8
           Get-ChildItem $desktop | Select-Object Name
 
       - name: Build one-file exe
@@ -46,7 +53,7 @@ jobs:
           if (-not $r.ok) { throw "selftest failed" }
           if ($p.ExitCode -ne 0) { throw "exit code $($p.ExitCode)" }
 
-      - name: Screenshot the chat window
+      - name: Screenshots
         shell: pwsh
         run: |
           Add-Type -AssemblyName System.Windows.Forms
@@ -59,53 +66,43 @@ jobs:
             $bmp.Save("$PWD\$name")
             $g.Dispose(); $bmp.Dispose()
           }
-          $p = Start-Process -FilePath .\dist\GhaithDesktop.exe -ArgumentList '--demo' -PassThru
+          $exe = '.\dist\GhaithDesktop.exe'
+
+          $p = Start-Process -FilePath $exe -ArgumentList '--demo' -PassThru
           Start-Sleep -Seconds 10
-          $alive = -not $p.HasExited
-          $title = (Get-Process -Id $p.Id).MainWindowTitle
-          "alive=$alive title=$title"
           Shot 'window-chat.png'
+          $title = (Get-Process -Id $p.Id).MainWindowTitle
+          "chat title=$title"
+          if ($p.HasExited) { throw "app exited early" }
           Stop-Process -Id $p.Id -Force
-          if (-not $alive) { throw "app exited early" }
-          if (-not (Test-Path window-chat.png)) { throw "no screenshot" }
 
-      - name: Screenshot the command confirmation dialog
-        shell: pwsh
-        run: |
-          Add-Type -AssemblyName System.Windows.Forms
-          Add-Type -AssemblyName System.Drawing
-          $p = Start-Process -FilePath .\dist\GhaithDesktop.exe -ArgumentList '--demo','--demo-action','render' -PassThru
+          $p = Start-Process -FilePath $exe -ArgumentList '--demo','--demo-pc','move' -PassThru
           Start-Sleep -Seconds 12
-          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-          $g = [System.Drawing.Graphics]::FromImage($bmp)
-          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-          $bmp.Save("$PWD\window-confirm.png")
-          $g.Dispose(); $bmp.Dispose()
+          Shot 'window-pc.png'
           if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
 
-      - name: Screenshot streamed job output
-        shell: pwsh
-        run: |
-          Add-Type -AssemblyName System.Windows.Forms
-          Add-Type -AssemblyName System.Drawing
-          $p = Start-Process -FilePath .\dist\GhaithDesktop.exe -ArgumentList '--demo','--demo-run' -PassThru
-          Start-Sleep -Seconds 11
-          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-          $g = [System.Drawing.Graphics]::FromImage($bmp)
-          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-          $bmp.Save("$PWD\window-job.png")
-          $g.Dispose(); $bmp.Dispose()
+          $p = Start-Process -FilePath $exe -ArgumentList '--demo','--demo-files' -PassThru
+          Start-Sleep -Seconds 12
+          Shot 'window-files.png'
           if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+
+          $p = Start-Process -FilePath $exe -ArgumentList '--demo','--demo-action','render' -PassThru
+          Start-Sleep -Seconds 12
+          Shot 'window-confirm.png'
+          if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+
+          $p = Start-Process -FilePath $exe -ArgumentList '--demo','--demo-run' -PassThru
+          Start-Sleep -Seconds 11
+          Shot 'window-job.png'
+          if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+
+          Get-ChildItem *.png | Select-Object Name, Length
 
       - uses: actions/upload-artifact@v4
         with:
           name: GhaithDesktop-windows
           path: |
             dist/GhaithDesktop.exe
-            window-chat.png
-            window-confirm.png
-            window-job.png
+            window-*.png
             selftest.json
           if-no-files-found: error
