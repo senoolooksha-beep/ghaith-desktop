@@ -77,6 +77,11 @@ class Gateway:
         except Exception as e:
             raise GatewayError("مش قادر أوصل للسيرفر: %s" % e)
 
+    def describe_key(self) -> str:
+        """وصف المفتاح اللي بيتبعت فعلاً، من غير ما يظهر كله."""
+        k = self.key or ""
+        return "X-Client-Key · %d حرف · آخره %s" % (len(k), k[-4:] if len(k) >= 4 else "----")
+
     def quick_check(self) -> str:
         """يتأكد إن المفتاح شغال برد حقيقي قصير. بيرفع GatewayError لو مش مقبول."""
         payload = {"message": "اختبار", "history": [], "system": "رد بكلمة واحدة: تم"}
