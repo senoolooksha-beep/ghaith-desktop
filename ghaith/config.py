@@ -10,9 +10,11 @@ import os
 import sys
 from pathlib import Path
 
+from . import secret
+
 APP_NAME = "GhaithDesktop"
 APP_TITLE = "غيث"
-VERSION = "1.0.3"
+VERSION = "1.0.4"
 DEFAULT_SERVER = "https://senoo99000.pythonanywhere.com"
 
 DEFAULT_SYSTEM = (
@@ -92,14 +94,19 @@ def load() -> dict:
                         cfg[k] = raw[k]
         except Exception:
             pass
+    # المفتاح بيتخزن مشفّر على القرص، وبيفضل مقروء في الذاكرة عشان يتستخدم
+    # في الطلبات. قبل كده كان بيتقرا مشفّر وبيتبعت للسيرفر كده، فبيرجع 401.
+    cfg["client_key"] = secret.unprotect(cfg.get("client_key", ""))
     return cfg
 
 
 def save(cfg: dict) -> None:
     path = config_file()
     path.parent.mkdir(parents=True, exist_ok=True)
+    out = dict(cfg)
+    out["client_key"] = secret.protect(cfg.get("client_key", ""))
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
     os.replace(tmp, path)
 
 
