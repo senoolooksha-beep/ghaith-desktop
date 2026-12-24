@@ -12,7 +12,7 @@ from pathlib import Path
 
 APP_NAME = "GhaithDesktop"
 APP_TITLE = "غيث"
-VERSION = "1.0.2"
+VERSION = "1.0.3"
 DEFAULT_SERVER = "https://senoo99000.pythonanywhere.com"
 
 DEFAULT_SYSTEM = (
@@ -70,6 +70,14 @@ def _candidate_files() -> list:
         if f not in out:
             out.append(f)
     return out
+
+
+def used_config_path():
+    """الملف اللي البرنامج بيقرا منه فعلاً دلوقتي (أو اللي هيكتب فيه)."""
+    for f in _candidate_files():
+        if f.exists():
+            return f
+    return data_dir() / "config.json"
 
 
 def load() -> dict:
