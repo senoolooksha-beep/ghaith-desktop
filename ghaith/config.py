@@ -10,11 +10,9 @@ import os
 import sys
 from pathlib import Path
 
-from . import secret
-
 APP_NAME = "GhaithDesktop"
 APP_TITLE = "غيث"
-VERSION = "1.0.4"
+VERSION = "1.0.5"
 DEFAULT_SERVER = "https://senoo99000.pythonanywhere.com"
 
 DEFAULT_SYSTEM = (
@@ -94,9 +92,24 @@ def load() -> dict:
                         cfg[k] = raw[k]
         except Exception:
             pass
-    # المفتاح بيتخزن مشفّر على القرص، وبيفضل مقروء في الذاكرة عشان يتستخدم
-    # في الطلبات. قبل كده كان بيتقرا مشفّر وبيتبعت للسيرفر كده، فبيرجع 401.
-    cfg["client_key"] = secret.unprotect(cfg.get("client_key", ""))
+    # المفتاح بيتخزن نص عادي، وبيتبعت زي ما هو. مفيش تشفير في المسار ده خالص.
+    cfg["client_key"] = str(cfg.get("client_key") or "").strip()
+    if not key_ok(cfg["client_key"]):
+        # ملف مفتاحه بايظ أو قديم: نشوف النسخة الافتراضية اللي جوه نفس الفولدر
+        for d in (base_dir() / "data", data_dir()):
+            alt = d / "config.default.json"
+            if alt.exists():
+                try:
+                    raw = json.loads(alt.read_text(encoding="utf-8"))
+                    candidate = str(raw.get("client_key") or "").strip()
+                    if key_ok(candidate):
+                        for k in cfg:
+                            if k in raw and raw[k] not in (None, "") and k != "client_key":
+                                cfg[k] = raw[k]
+                        cfg["client_key"] = candidate
+                        break
+                except Exception:
+                    pass
     return cfg
 
 
@@ -104,7 +117,7 @@ def save(cfg: dict) -> None:
     path = config_file()
     path.parent.mkdir(parents=True, exist_ok=True)
     out = dict(cfg)
-    out["client_key"] = secret.protect(cfg.get("client_key", ""))
+    out["client_key"] = str(cfg.get("client_key", "") or "").strip()
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
     os.replace(tmp, path)
@@ -118,5 +131,14 @@ def system_prompt(cfg: dict) -> str:
     return DEFAULT_SYSTEM.format(name=name)
 
 
+KEY_LEN = 43
+
+
+def key_ok(key: str) -> bool:
+    """مفتاح غيث الحقيقي 43 حرف ويبدأ بـghi."""
+    key = (key or "").strip()
+    return key.startswith("ghi") and len(key) == KEY_LEN
+
+
 def is_configured(cfg: dict) -> bool:
-    return bool((cfg.get("server") or "").strip() and (cfg.get("client_key") or "").strip())
+    return bool((cfg.get("server") or "").strip() and key_ok(cfg.get("client_key")))
