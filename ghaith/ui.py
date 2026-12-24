@@ -46,11 +46,12 @@ def shape(text: str) -> str:
 
 class GhaithApp(tk.Tk):
     def __init__(self, cfg: dict, demo: bool = False, autoclose_ms: int = 0,
-                 demo_action: str = ""):
+                 demo_action: str = "", demo_run: bool = False):
         super().__init__()
         self.cfg = cfg
         self.demo = demo
         self.demo_action = demo_action
+        self.demo_run = demo_run
         self.q = queue.Queue()
         self.history = []
         self.busy = False
@@ -80,6 +81,8 @@ class GhaithApp(tk.Tk):
 
         if demo:
             self._fill_demo()
+            if demo_run:
+                self.after(1500, self._demo_job)
             if demo_action:
                 self.after(1200, lambda: self.open_action(demo_action, {
                     "blend": str(Path.home() / "Desktop" / "school.blend"),
@@ -499,6 +502,11 @@ class GhaithApp(tk.Tk):
         if action in ("open_godot", "godot_export") and not self.tools.get("godot"):
             messagebox.showwarning("غيث", "مش لاقي جودوت. حدد مساره من لوحة الأدوات الأول.")
             return
+        if action == "render" and not params.get("out_dir") and params.get("blend"):
+            params["out_dir"] = str(Path(params["blend"]).parent / "render")
+        if action == "godot_export" and not params.get("out") and params.get("project"):
+            proj = Path(params["project"])
+            params["out"] = str((proj if proj.name else proj.parent) / (proj.name + ".exe"))
 
         dlg = tk.Toplevel(self)
         dlg.title("تأكيد الأمر")
@@ -731,6 +739,16 @@ class GhaithApp(tk.Tk):
                 side="right")
 
     # ---------------------------------------------------------------------- demo
+    def _demo_job(self):
+        argv = ["cmd.exe", "/c", "for /l %i in (1,1,12) do @echo Rendering frame %i of 60"]
+        self._run_built("render", {
+            "argv": argv,
+            "cwd": str(Path.home()),
+            "label": "رندر تجريبي لأول 60 فريم",
+            "writes": True,
+            "preview": bridge.preview(argv, str(Path.home())),
+        })
+
     def _fill_demo(self):
         self.toggle_tools()
         found = bridge.detect()
