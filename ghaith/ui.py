@@ -14,6 +14,8 @@ from pathlib import Path
 from tkinter import filedialog, messagebox
 
 from . import bridge, config, gateway, jobs, router
+from . import files as filesmod
+from . import pc
 
 # ------------------------------------------------------------------ الهوية البصرية
 BG = "#1c1d20"          # سطح الصفحة
@@ -63,12 +65,15 @@ def rounded(canvas, x1, y1, x2, y2, r, **kw):
 
 class GhaithApp(tk.Tk):
     def __init__(self, cfg: dict, demo: bool = False, autoclose_ms: int = 0,
-                 demo_action: str = "", demo_run: bool = False):
+                 demo_action: str = "", demo_run: bool = False,
+                 demo_pc: str = "", demo_files: bool = False):
         super().__init__()
         self.cfg = cfg
         self.demo = demo
         self.demo_action = demo_action
         self.demo_run = demo_run
+        self.demo_pc = demo_pc
+        self.demo_files = demo_files
         self.q = queue.Queue()
         self.history = []
         self.busy = False
@@ -80,6 +85,10 @@ class GhaithApp(tk.Tk):
         self._test_label = None
         self._margin = 60
         self._placeholder_on = False
+        self.attachments = []
+        self._img_refs = []
+        self._action_stamps = []
+        self._closing = False
 
         self.title("غيث %s" % config.VERSION)
         self.configure(bg=BG)
@@ -93,6 +102,7 @@ class GhaithApp(tk.Tk):
         self._build_composer()
 
         self.protocol("WM_DELETE_WINDOW", self._on_close)
+        threading.Thread(target=self._hotkey_loop, daemon=True).start()
         self.after(40, self._pump)
         self.after(80, self._boot)
         self.after(200, self._relayout)
@@ -101,6 +111,12 @@ class GhaithApp(tk.Tk):
             self._fill_demo()
             if demo_run:
                 self.after(1500, self._demo_job)
+            if demo_pc:
+                self.after(1400, lambda: self.open_pc(demo_pc))
+            if demo_files:
+                self.after(1400, lambda: self.open_file_action("replace", {
+                    "path": str(Path.home() / "Desktop" / "notes.txt"),
+                    "old": "الأحمر", "new": "الأزرق"}))
             if demo_action:
                 self.after(1200, lambda: self.open_action(demo_action, {
                     "blend": str(Path.home() / "Desktop" / "school.blend"),
@@ -192,38 +208,63 @@ class GhaithApp(tk.Tk):
         self.chat.bind("<Configure>", self._relayout)
         self._welcome()
 
+    def _sb_wheel(self, event):
+        try:
+            self.sb_canvas.yview_scroll(int(-event.delta / 120), "units")
+        except Exception:
+            pass
+
+    def _section(self, parent, title):
+        tk.Label(parent, text=title, bg=SIDEBAR, fg=DIM, font=FONT_META,
+                 anchor="e").pack(fill="x", padx=20, pady=(14, 2))
+
+    def _row(self, parent, text, cmd):
+        item = tk.Label(parent, text=text, bg=SIDEBAR, fg=TEXT, font=("Segoe UI", 9),
+                        anchor="e", padx=10, pady=5)
+        item.pack(fill="x", padx=10)
+        hover(item, SIDEBAR, SURFACE)
+        item.bind("<Button-1>", lambda e: cmd())
+        item.bind("<MouseWheel>", self._sb_wheel)
+        return item
+
     def _build_sidebar(self):
-        self.panel = tk.Frame(self.main, bg=SIDEBAR, width=292)
+        self.panel = tk.Frame(self.main, bg=SIDEBAR, width=300)
         tk.Frame(self.panel, bg=BORDER, width=1).pack(side="right", fill="y")
 
         head = tk.Frame(self.panel, bg=SIDEBAR)
-        head.pack(side="top", fill="x", padx=20, pady=(18, 6))
+        head.pack(side="top", fill="x", padx=20, pady=(16, 4))
         tk.Label(head, text="الأدوات", bg=SIDEBAR, fg=TEXT, font=FONT_UI_B).pack(side="right")
         close = tk.Label(head, text="✕", bg=SIDEBAR, fg=DIM, font=("Segoe UI", 9))
         close.pack(side="left")
         hover(close, SIDEBAR, SURFACE)
         close.bind("<Button-1>", lambda e: self.toggle_tools())
 
+        self.sb_canvas = tk.Canvas(self.panel, bg=SIDEBAR, highlightthickness=0, bd=0)
+        self.sb_canvas.pack(side="top", fill="both", expand=True)
+        inner = tk.Frame(self.sb_canvas, bg=SIDEBAR)
+        win = self.sb_canvas.create_window((0, 0), window=inner, anchor="nw")
+        inner.bind("<Configure>",
+                   lambda e: self.sb_canvas.configure(scrollregion=self.sb_canvas.bbox("all")))
+        self.sb_canvas.bind("<Configure>",
+                            lambda e: self.sb_canvas.itemconfigure(win, width=e.width))
+        self.sb_canvas.bind("<MouseWheel>", self._sb_wheel)
+        inner.bind("<MouseWheel>", self._sb_wheel)
+
         self.tool_rows = {}
         for key, label in (("blender", "بلندر"), ("godot", "جودوت")):
-            row = tk.Frame(self.panel, bg=SIDEBAR)
-            row.pack(fill="x", padx=20, pady=(10, 2))
-            name = tk.Label(row, text=label, bg=SIDEBAR, fg=TEXT, font=FONT_UI)
-            name.pack(anchor="e")
+            row = tk.Frame(inner, bg=SIDEBAR)
+            row.pack(fill="x", padx=20, pady=(8, 0))
+            tk.Label(row, text=label, bg=SIDEBAR, fg=TEXT, font=("Segoe UI", 9)).pack(anchor="e")
             path = tk.Label(row, text="بيتحقق…", bg=SIDEBAR, fg=DIM, font=FONT_META,
-                            anchor="e", justify="right", wraplength=236)
+                            anchor="e", justify="right", wraplength=240)
             path.pack(anchor="e", fill="x")
             change = tk.Label(row, text="تغيير المسار", bg=SIDEBAR, fg=MUTED, font=FONT_META)
-            change.pack(anchor="e", pady=(2, 0))
+            change.pack(anchor="e")
             hover(change, SIDEBAR, SURFACE)
             change.bind("<Button-1>", lambda e, k=key: self.pick_tool(k))
             self.tool_rows[key] = path
 
-        tk.Frame(self.panel, bg=BORDER, height=1).pack(fill="x", padx=20, pady=14)
-
-        tk.Label(self.panel, text="أوامر جاهزة", bg=SIDEBAR, fg=DIM, font=FONT_META,
-                 anchor="e").pack(fill="x", padx=20)
-
+        self._section(inner, "أوامر بلندر وجودوت")
         for key, label in (
             ("open_blend", "افتح ملف .blend"),
             ("run_script", "شغّل سكربت بايثون"),
@@ -231,20 +272,43 @@ class GhaithApp(tk.Tk):
             ("open_godot", "افتح مشروع جودوت"),
             ("godot_export", "إكسبورت جودوت"),
         ):
-            item = tk.Label(self.panel, text=label, bg=SIDEBAR, fg=TEXT, font=FONT_UI,
-                            anchor="e", padx=10, pady=7)
-            item.pack(fill="x", padx=10, pady=1)
-            hover(item, SIDEBAR, SURFACE)
-            item.bind("<Button-1>", lambda e, k=key: self.open_action(k))
+            self._row(inner, label, lambda k=key: self.open_action(k))
 
-        tk.Label(self.panel, text="مفيش أي أمر تاني متاح من هنا.", bg=SIDEBAR, fg=DIM,
-                 font=FONT_META, anchor="e", wraplength=252).pack(
-            side="bottom", fill="x", padx=20, pady=16)
+        self._section(inner, "الكمبيوتر")
+        for key, label in (
+            ("move", "حرّك الماوس"),
+            ("click", "دوس كليك"),
+            ("type", "اكتب نص"),
+            ("keys", "اضغط زراير"),
+            ("shot", "صورة للشاشة"),
+            ("open", "افتح ملف أو برنامج"),
+        ):
+            self._row(inner, label, lambda k=key: self.open_pc(k))
+
+        self._section(inner, "الملفات")
+        for key, label in (
+            ("read", "اقرا ملف"),
+            ("write", "اكتب ملف"),
+            ("replace", "استبدل نص"),
+            ("mkdir", "اعمل فولدر"),
+            ("list", "اعرض فولدر"),
+        ):
+            self._row(inner, label, lambda k=key: self.open_file_action(k))
+
+        tk.Label(inner, text="كل حركة بتتسجل هنا، ومفيش حاجة برّا مجلداتك.",
+                 bg=SIDEBAR, fg=DIM, font=FONT_META, anchor="e", wraplength=250).pack(
+            fill="x", padx=20, pady=16)
         self.panel.pack(side="left", fill="y", before=self.chat_wrap)
 
     def _build_composer(self):
         wrap = tk.Frame(self, bg=BG)
         wrap.pack(side="bottom", fill="x")
+        self.attach_bar = tk.Frame(wrap, bg=BG)
+        self.lbl_attach = tk.Label(self.attach_bar, text="", bg=BG, fg=MUTED,
+                                   font=FONT_META, anchor="e")
+        self.lbl_attach.pack(side="right", padx=34, pady=(6, 0))
+        self.lbl_attach.bind("<Button-1>", self.clear_attachments)
+
         self.composer = tk.Canvas(wrap, bg=BG, height=132, highlightthickness=0, bd=0)
         self.composer.pack(fill="x")
         self.composer.bind("<Configure>", lambda e: self._draw_composer())
@@ -283,7 +347,7 @@ class GhaithApp(tk.Tk):
         rounded(c, x1, y1, x2, y2, 24, fill=SURFACE, outline=BORDER, tags="bar")
         # زرار الإرسال / الوقوف
         cx, cy, r = x1 + 30, (y1 + y2) // 2, 17
-        fill = INVERT if not self._busy else "#3a3d44"
+        fill = INVERT if not self._busy else "#d64550"
         c.delete("btn")
         c.create_oval(cx - r, cy - r, cx + r, cy + r, fill=fill, outline="", tags="btn")
         if self._busy:
@@ -292,28 +356,41 @@ class GhaithApp(tk.Tk):
         else:
             c.create_line(cx, cy + 7, cx, cy - 7, fill=INVERT_TEXT, width=2,
                           arrow="last", arrowshape=(7, 9, 4), tags="btn")
+        # زرار الإرفاق على اليمين
+        ax = x2 - 30
+        c.create_oval(ax - r, cy - r, ax + r, cy + r, fill=SURFACE_2, outline=BORDER, tags="btn")
+        c.create_text(ax, cy - 1, text="+", fill=TEXT, font=("Segoe UI", 14), tags="btn")
         # مساحة النص
         tx = cx + r + 14
         c.coords(self._entry_win, tx, y1 + 12)
-        c.itemconfigure(self._entry_win, width=max(x2 - tx - 18, 120), height=52)
+        c.itemconfigure(self._entry_win, width=max(x2 - tx - (2 * r + 26), 120), height=52)
         c.create_text(w - pad, h - 14, text="Enter يبعت · Shift+Enter سطر جديد",
                       fill=DIM, font=FONT_META, anchor="e", tags="bar")
 
     def _composer_click(self, event):
-        cx = 30 + 30
         h = self.composer.winfo_height() or 126
         cy = h - 34 - 39
+        cx = 30 + 30
+        w = self.composer.winfo_width() or 600
+        ax = (w - 30) - 30
         if abs(event.x - cx) <= 22 and abs(event.y - cy) <= 26:
             if self._busy or (self.job and self.job.running()):
                 self.stop_all()
             else:
                 self.send()
+            return
+        if abs(event.x - ax) <= 22 and abs(event.y - cy) <= 26:
+            self.attach_files()
 
     def _focus_in(self, _event=None):
         if self._placeholder_on:
             self.entry.delete("1.0", "end")
             self.entry.configure(fg=TEXT)
             self._placeholder_on = False
+        self.attachments = []
+        self._img_refs = []
+        self._action_stamps = []
+        self._closing = False
 
     def _focus_out(self, _event=None):
         if not self.entry.get("1.0", "end").strip():
@@ -355,14 +432,14 @@ class GhaithApp(tk.Tk):
         if not config.is_configured(self.cfg):
             bad = (self.cfg.get("client_key") or "").strip()
             if bad:
-                self.add_sys("المفتاح اللي في الملف مش صالح (%d حرف، لازم يبدأ بـghi "
-                             "ويكون %d حرف). الصق المفتاح الصح من الإعدادات."
-                             % (len(bad), config.KEY_LEN))
+                self.add_sys("المفتاح اللي في الملف مش صالح (%d حرف، لازم يبدأ بـghi). "
+                             "الصق المفتاح الصح من الإعدادات." % len(bad))
             self.open_settings(first_run=True)
         else:
             self.check_conn()
 
     def _on_close(self):
+        self._closing = True
         if self.job and self.job.running():
             if not messagebox.askyesno("غيث", "فيه شغل شغال. تحب تقفله وتقفل؟"):
                 return
@@ -444,9 +521,25 @@ class GhaithApp(tk.Tk):
         if self._placeholder_on:
             return
         text = self.entry.get("1.0", "end").strip()
-        if not text or self.busy:
+        if (not text and not self.attachments) or self.busy:
             return
         self.entry.delete("1.0", "end")
+        payload = text
+        image = None
+        if self.attachments:
+            extra = self._attachment_payload()
+            for a in self.attachments:
+                if a["kind"] == "image":
+                    self.show_image(a["path"], "الصورة اللي بعتّها: %s" % a["name"])
+                    if image is None:
+                        try:
+                            image = gateway.Gateway.image_payload(a["path"])
+                        except Exception as e:
+                            self.add_err(str(e))
+            payload = (text + "\n\n" if text else "") + extra
+            self.attachments = []
+            self._refresh_attach_bar()
+        text = payload
 
         intent = router.detect(text, self.tools)
         if intent:
@@ -455,16 +548,16 @@ class GhaithApp(tk.Tk):
             self.open_action(action, params, from_chat=True)
             return
 
-        self.add_user(text)
+        self.add_user(text if len(text) < 1200 else text[:1200] + " …")
         self.history.append({"role": "user", "text": text})
-        self._start_reply(text)
+        self._start_reply(text, image=image)
 
     def _set_busy(self, busy: bool):
         self.busy = busy
         self._busy = busy
         self._draw_composer()
 
-    def _start_reply(self, text):
+    def _start_reply(self, text, image=None):
         self._set_busy(True)
         self._append("غيث · %s\n" % self._now(), ("g_label",))
         self._stream_open = True
@@ -478,7 +571,7 @@ class GhaithApp(tk.Tk):
         def work():
             try:
                 reply = gw.chat(text, hist, system, lambda c: self.q.put(("delta", c)),
-                                self.cancel_evt)
+                                self.cancel_evt, image=image)
                 self.q.put(("reply_done", reply, None))
             except gateway.Cancelled:
                 self.q.put(("reply_done", "", "stopped"))
@@ -517,6 +610,9 @@ class GhaithApp(tk.Tk):
                     self._finish_reply(item[1], item[2])
                 elif kind == "conn":
                     self.set_conn(item[1], item[2])
+                elif kind == "hotkey":
+                    self.stop_all()
+                    self.add_sys("وقفت كل حاجة بالاختصار Ctrl+Alt+Q.")
                 elif kind == "sys_line":
                     self.add_sys(item[1])
                 elif kind == "test_result":
@@ -572,6 +668,458 @@ class GhaithApp(tk.Tk):
         self.cfg["last_tools"] = {"blender": self.tools.get("blender", ""),
                                   "godot": self.tools.get("godot", "")}
         config.save(self.cfg)
+
+    # ------------------------------------------------------- حوار عام للأوامر
+    def _dialog(self, title, subtitle, fields, preview_fn, run_fn):
+        dlg = tk.Toplevel(self)
+        dlg.title(title)
+        dlg.configure(bg=BG)
+        dlg.geometry("780x560")
+        dlg.transient(self)
+        dlg.grab_set()
+
+        tk.Label(dlg, text=title, bg=BG, fg=TEXT, font=FONT_TITLE,
+                 anchor="e").pack(fill="x", padx=26, pady=(20, 2))
+        tk.Label(dlg, text=subtitle, bg=BG, fg=DIM, font=FONT_META, anchor="e",
+                 wraplength=720, justify="right").pack(fill="x", padx=26)
+
+        form = tk.Frame(dlg, bg=BG)
+        form.pack(fill="x", padx=26, pady=(12, 0))
+        vars = {}
+        multis = {}
+
+        for f in fields:
+            kind = f.get("kind", "text")
+            row = tk.Frame(form, bg=BG)
+            row.pack(fill="x", pady=4)
+            tk.Label(row, text=f["label"], bg=BG, fg=MUTED, font=FONT_UI, width=14,
+                     anchor="e").pack(side="right")
+            if kind == "choice":
+                v = tk.StringVar(value=f.get("default") or f["choices"][0])
+                box = tk.OptionMenu(row, v, *f["choices"])
+                box.configure(bg=SURFACE, fg=TEXT, activebackground=SURFACE, bd=0,
+                              highlightthickness=0, font=FONT_UI)
+                box["menu"].configure(bg=SURFACE, fg=TEXT, font=FONT_UI)
+                box.pack(side="right", padx=8)
+                vars[f["key"]] = v
+                continue
+            if kind == "multiline":
+                txt = tk.Text(row, height=f.get("height", 8), bg=SURFACE, fg=TEXT,
+                              font=FONT_MONO if f.get("mono") else FONT_UI, bd=0,
+                              highlightthickness=1, highlightbackground=BORDER,
+                              padx=10, pady=8, wrap="word", insertbackground=TEXT)
+                txt.pack(side="right", fill="x", expand=True, padx=8)
+                if f.get("default"):
+                    txt.insert("1.0", f["default"])
+                multis[f["key"]] = txt
+                continue
+            v = tk.StringVar(value=str(f.get("default", "")))
+            vars[f["key"]] = v
+            ent = tk.Entry(row, textvariable=v, bg=SURFACE, fg=TEXT, insertbackground=TEXT,
+                           bd=0, highlightthickness=1, highlightbackground=BORDER,
+                           highlightcolor=BORDER, font=FONT_UI)
+            ent.pack(side="right", fill="x", expand=True, padx=8, ipady=6)
+            if kind in ("file", "dir", "save"):
+                def browse(var=v, k=kind, exts=f.get("exts")):
+                    if k == "dir":
+                        p = filedialog.askdirectory(parent=dlg)
+                    elif k == "save":
+                        p = filedialog.asksaveasfilename(parent=dlg, filetypes=exts or [("الكل", "*.*")])
+                    else:
+                        p = filedialog.askopenfilename(parent=dlg, filetypes=exts or [("الكل", "*.*")])
+                    if p:
+                        var.set(p)
+                b = tk.Label(row, text="تحديد", bg=BG, fg=MUTED, font=FONT_META)
+                b.pack(side="right")
+                hover(b, BG, SURFACE)
+                b.bind("<Button-1>", lambda e, fn=browse: fn())
+
+        tk.Label(dlg, text="اللي هيحصل بالظبط", bg=BG, fg=DIM, font=FONT_META,
+                 anchor="e").pack(fill="x", padx=26, pady=(12, 4))
+        box = tk.Frame(dlg, bg=SURFACE_2)
+        box.pack(fill="both", expand=True, padx=26)
+        preview = tk.Text(box, height=7, bg=SURFACE_2, fg="#d5d7dc", font=FONT_MONO, bd=0,
+                          highlightthickness=0, padx=12, pady=10, wrap="word")
+        preview.pack(fill="both", expand=True)
+        preview.configure(state="disabled")
+
+        warn = tk.Label(dlg, text="", bg=BG, fg=WARN, font=FONT_META, anchor="e",
+                        wraplength=720, justify="right")
+        warn.pack(fill="x", padx=26, pady=(6, 0))
+
+        state = {"ok": False, "values": {}}
+
+        def values():
+            out = {k: v.get().strip() for k, v in vars.items()}
+            for k, t in multis.items():
+                out[k] = t.get("1.0", "end").rstrip("\n")
+            return out
+
+        def refresh(*_):
+            vals = values()
+            try:
+                text, ok, message = preview_fn(vals)
+            except Exception as e:
+                text, ok, message = "—", False, str(e)
+            state["ok"] = ok
+            state["values"] = vals
+            warn.configure(text=message or "", fg=(WARN if ok else DANGER))
+            preview.configure(state="normal")
+            preview.delete("1.0", "end")
+            preview.insert("1.0", text)
+            preview.configure(state="disabled")
+
+        for v in vars.values():
+            v.trace_add("write", refresh)
+        for t in multis.values():
+            t.bind("<KeyRelease>", refresh)
+        refresh()
+
+        btns = tk.Frame(dlg, bg=BG)
+        btns.pack(fill="x", padx=26, pady=16)
+
+        def go():
+            if not state["ok"]:
+                return
+            vals = state["values"]
+            dlg.destroy()
+            try:
+                run_fn(vals)
+            except Exception as e:
+                self.add_err(str(e))
+
+        run_btn = tk.Button(btns, text="تنفيذ", bg=INVERT, fg=INVERT_TEXT, font=FONT_UI_B,
+                            bd=0, highlightthickness=0, padx=22, pady=8,
+                            activebackground="#d6d7dc", command=go, cursor="hand2")
+        run_btn.pack(side="right")
+        cancel = tk.Label(btns, text="إلغاء", bg=BG, fg=MUTED, font=FONT_UI)
+        cancel.pack(side="right", padx=16)
+        hover(cancel, BG, SURFACE)
+        cancel.bind("<Button-1>", lambda e: dlg.destroy())
+        dlg.bind("<Escape>", lambda e: dlg.destroy())
+        return dlg
+
+    # ------------------------------------------------------------ سجل الحركات
+    def _log(self, text):
+        self.add_sys("• " + text)
+
+    def _cap_check(self) -> bool:
+        """أقصى عدد حركات متتالية من غير تأكيد جديد."""
+        now = time.time()
+        self._action_stamps = [t for t in self._action_stamps if now - t < 60]
+        if len(self._action_stamps) >= 10:
+            if not messagebox.askyesno(
+                    "غيث",
+                    "عملت %d حركة على الجهاز في آخر دقيقة. تكمل؟" % len(self._action_stamps)):
+                return False
+            self._action_stamps = []
+        self._action_stamps.append(now)
+        return True
+
+    # --------------------------------------------------------- حركات الكمبيوتر
+    def open_pc(self, which: str):
+        if not pc.IS_WINDOWS:
+            messagebox.showwarning("غيث", "التحكم في الكمبيوتر بيشتغل على ويندوز بس.")
+            return
+
+        if which == "move":
+            def preview(v):
+                try:
+                    x, y = int(v["x"]), int(v["y"])
+                except Exception:
+                    return "—", False, "الإحداثيات لازم أرقام."
+                w, h = pc.screen_size()
+                return ("هينقل مؤشر الماوس لـ (%d, %d)\nالشاشة عندك %dx%d" % (x, y, w, h),
+                        True, "بعد كده هتقدر تدوس كليك من القايمة.")
+
+            def run(v):
+                if not self._cap_check():
+                    return
+                px, py = pc.move(int(v["x"]), int(v["y"]))
+                self._log("الماوس اتحرك لـ (%d, %d)" % (px, py))
+
+            self._dialog("حرّك الماوس", "اكتب مكان المؤشر على الشاشة.",
+                         [{"key": "x", "label": "س (X)", "default": "400"},
+                          {"key": "y", "label": "ص (Y)", "default": "300"}],
+                         preview, run)
+
+        elif which == "click":
+            def preview(v):
+                btn = "شمال" if v["button"] == "left" else "يمين"
+                times = "مرتين" if v["double"] == "أيوه" else "مرة واحدة"
+                x, y = pc.cursor_pos()
+                return ("هيدوس كليك %s %s في مكان الماوس الحالي (%d, %d)"
+                        % (btn, times, x, y), True, "الكليك بيروح على النافذة اللي تحت المؤشر.")
+
+            def run(v):
+                if not self._cap_check():
+                    return
+                pc.click(v["button"], v["double"] == "أيوه")
+                self._log("كليك %s %s" % (v["button"], "مرتين" if v["double"] == "أيوه" else "مرة"))
+
+            self._dialog("دوس كليك", "بيستخدم مكان الماوس الحالي.",
+                         [{"key": "button", "label": "الزرار", "kind": "choice",
+                           "choices": ["left", "right"], "default": "left"},
+                          {"key": "double", "label": "دبل كليك", "kind": "choice",
+                           "choices": ["لا", "أيوه"], "default": "لا"}],
+                         preview, run)
+
+        elif which == "type":
+            def preview(v):
+                t = v["text"]
+                if not t.strip():
+                    return "—", False, "اكتب النص الأول."
+                return ("هيكتب %d حرف في النافذة اللي عليها التركيز دلوقتي:\n\n%s"
+                        % (len(t), t[:400]), True,
+                        "دوس على المكان اللي عايز تكتب فيه قبل التنفيذ.")
+
+            def run(v):
+                if not self._cap_check():
+                    return
+                n = pc.type_text(v["text"])
+                self._log("كتب %d حرف" % n)
+
+            self._dialog("اكتب نص", "بيتكتب في النافذة اللي عليها التركيز.",
+                         [{"key": "text", "label": "النص", "kind": "multiline",
+                           "height": 8, "default": ""}],
+                         preview, run)
+
+        elif which == "keys":
+            def preview(v):
+                combo = v["combo"]
+                try:
+                    codes = pc.parse_combo(combo)
+                except Exception as e:
+                    return "—", False, str(e)
+                return ("هيضغط: %s  (%d زرار)" % (combo, len(codes)), True,
+                        "الاختصار بيروح على البرنامج اللي عليه التركيز.")
+
+            def run(v):
+                if not self._cap_check():
+                    return
+                pc.press_keys(v["combo"])
+                self._log("ضغط %s" % v["combo"])
+
+            self._dialog("اضغط زراير", "اكتب الاختصار بعلامة + بين الزراير.",
+                         [{"key": "combo", "label": "الاختصار", "default": "ctrl+s"}],
+                         preview, run)
+
+        elif which == "shot":
+            def preview(v):
+                w, h = pc.screen_size()
+                return ("هياخد صورة للشاشة كلها (%dx%d) ويعرضها هنا في الشات." % (w, h),
+                        True, "")
+
+            def run(v):
+                if not self._cap_check():
+                    return
+                path = str(config.data_dir() / ("shot-%s.png" % time.strftime("%H%M%S")))
+                info = pc.grab_screen(path)
+                self.show_image(path, "صورة الشاشة (%dx%d)" % (info["width"], info["height"]))
+                self._log("صورة شاشة اتحفظت: %s" % path)
+
+            self._dialog("صورة للشاشة", "بياخد الشاشة كلها زي ما هي.", [], preview, run)
+
+        elif which == "open":
+            def preview(v):
+                p = v["path"]
+                if not p:
+                    return "—", False, "اختار ملف أو برنامج."
+                if not Path(p).exists():
+                    return "—", False, "المسار مش موجود."
+                return ("هيفتح: %s\nبالبرنامج الافتراضي على ويندوز." % p, True, "")
+
+            def run(v):
+                pc.open_path(v["path"])
+                self._log("فتح: %s" % v["path"])
+
+            self._dialog("افتح ملف أو برنامج", "بيفتح بالبرنامج الافتراضي.",
+                         [{"key": "path", "label": "المسار", "kind": "file"}],
+                         preview, run)
+
+    # ----------------------------------------------------------- ملفات الجهاز
+    def open_file_action(self, which: str, preset: dict = None):
+        preset = preset or {}
+        roots_txt = " · ".join(str(r) for r in filesmod.roots(self.cfg))
+
+        if which == "read":
+            def preview(v):
+                d = filesmod.read_text(v["path"], self.cfg, limit=4000)
+                return (d["text"][:3000] + ("\n…" if d["truncated"] else ""), True,
+                        "حجم الملف %d بايت." % d["size"])
+
+            def run(v):
+                d = filesmod.read_text(v["path"], self.cfg)
+                self.add_sys("محتوى %s:" % Path(v["path"]).name)
+                self._append(d["text"][:20000] + "\n", ("cmd",))
+                self._log("قرا الملف %s (%d بايت)" % (d["path"], d["size"]))
+
+            self._dialog("اقرا ملف", "من مجلداتك: %s" % roots_txt,
+                         [{"key": "path", "label": "الملف", "kind": "file",
+                           "default": preset.get("path", "")}], preview, run)
+
+        elif which == "write":
+            def preview(v):
+                p = Path(v["path"])
+                exists = p.exists()
+                old = p.read_text(encoding="utf-8", errors="replace") if exists else ""
+                diff = filesmod.preview_change(old, v["content"]) if exists else "(ملف جديد)"
+                return diff[:2500], True, ("هيستبدل الملف وهيعمل نسخة .bak" if exists
+                                           else "ملف جديد هيتعمل")
+
+            def run(v):
+                info = filesmod.write_text(v["path"], v["content"], self.cfg)
+                self._log("كتب الملف %s (%d بايت)%s"
+                          % (info["path"], info["bytes"],
+                             " · نسخة احتياطية: %s" % Path(info["bak"]).name if info["bak"] else ""))
+
+            self._dialog("اكتب ملف", "من مجلداتك: %s" % roots_txt,
+                         [{"key": "path", "label": "الملف", "kind": "save"},
+                          {"key": "content", "label": "المحتوى", "kind": "multiline",
+                           "height": 10, "mono": True}], preview, run)
+
+        elif which == "replace":
+            def preview(v):
+                p = Path(v["path"])
+                if not p.is_file():
+                    return "—", False, "اختار ملف موجود."
+                text = p.read_text(encoding="utf-8", errors="replace")
+                n = text.count(v["old"]) if v["old"] else 0
+                if not v["old"]:
+                    return "—", False, "اكتب النص القديم."
+                if n == 0:
+                    return "—", False, "النص ده مش موجود في الملف."
+                i = text.find(v["old"])
+                around = text[max(0, i - 80):i + len(v["old"]) + 80]
+                return ("هيستبدل %d مرة.\n\nقبل:\n%s\n\nبعد:\n%s"
+                        % (n, around, around.replace(v["old"], v["new"])),
+                        True, "هيتعمل نسخة .bak قبل التعديل.")
+
+            def run(v):
+                info = filesmod.replace_text(v["path"], v["old"], v["new"], self.cfg)
+                self._log("استبدل %d مرة في %s%s"
+                          % (info["count"], Path(info["path"]).name,
+                             " · نسخة: %s" % Path(info["bak"]).name if info["bak"] else ""))
+
+            self._dialog("استبدل نص", "بيستبدل نص جوه ملف واحد.",
+                         [{"key": "path", "label": "الملف", "kind": "file",
+                           "default": preset.get("path", "")},
+                          {"key": "old", "label": "النص القديم", "kind": "multiline",
+                           "height": 3, "default": preset.get("old", "")},
+                          {"key": "new", "label": "النص الجديد", "kind": "multiline",
+                           "height": 3, "default": preset.get("new", "")}],
+                         preview, run)
+
+        elif which == "mkdir":
+            def preview(v):
+                p = Path(v["path"])
+                return ("هيعمل فولدر: %s" % p, True,
+                        "موجود بالفعل." if p.exists() else "")
+
+            def run(v):
+                info = filesmod.make_dir(v["path"], self.cfg)
+                self._log("عمل فولدر %s" % info["path"])
+
+            self._dialog("اعمل فولدر", "من مجلداتك: %s" % roots_txt,
+                         [{"key": "path", "label": "المسار", "kind": "dir"}], preview, run)
+
+        elif which == "list":
+            def preview(v):
+                d = filesmod.list_dir(v["path"], self.cfg)
+                lines = ["%s  %s" % ("📁" if it["dir"] else "  ", it["name"]) for it in d["items"]]
+                return "\n".join(lines[:40]) or "(فاضي)", True, "%d عنصر." % d["count"]
+
+            def run(v):
+                d = filesmod.list_dir(v["path"], self.cfg)
+                self.add_sys("محتوى %s:" % d["path"])
+                for it in d["items"][:60]:
+                    self._append(("%s%s\n" % ("[فولدر] " if it["dir"] else "", it["name"])), ("out",))
+                self._log("عرض فولدر %s (%d عنصر)" % (d["path"], d["count"]))
+
+            self._dialog("اعرض فولدر", "من مجلداتك: %s" % roots_txt,
+                         [{"key": "path", "label": "الفولدر", "kind": "dir",
+                           "default": preset.get("path", "")}], preview, run)
+
+    # ------------------------------------------------------------------ الصور
+    def show_image(self, path, caption=""):
+        try:
+            img = tk.PhotoImage(file=path)
+        except Exception as e:
+            self.add_err("مقدرتش أعرض الصورة: %s" % e)
+            return
+        # تصغير لو الصورة كبيرة
+        factor = max(1, int(img.width() / 640) + 1)
+        if factor > 1:
+            img = img.subsample(factor, factor)
+        self._img_refs.append(img)
+        if caption:
+            self.add_sys(caption)
+        self.chat.configure(state="normal")
+        self.chat.image_create("end", image=img, padx=4, pady=4)
+        self.chat.insert("end", "\n")
+        self.chat.configure(state="disabled")
+        self.chat.see("end")
+
+    # ------------------------------------------------------------- الإرفاق
+    def attach_files(self):
+        paths = filedialog.askopenfilenames(title="اختار ملفات ترفقها لغيث")
+        for p in paths or ():
+            try:
+                info = filesmod.describe(p)
+            except Exception as e:
+                self.add_err(str(e))
+                continue
+            if any(a["path"] == info["path"] for a in self.attachments):
+                continue
+            self.attachments.append(info)
+        self._refresh_attach_bar()
+
+    def _refresh_attach_bar(self):
+        if not self.attachments:
+            self.attach_bar.pack_forget()
+            return
+        names = " · ".join("%s (%dك)" % (a["name"], max(1, a["size"] // 1024))
+                           for a in self.attachments)
+        self.lbl_attach.configure(text="مرفق: " + names + "   ✕ مسح")
+        self.attach_bar.pack(side="top", fill="x", before=self.composer)
+
+    def clear_attachments(self, _event=None):
+        self.attachments = []
+        self._refresh_attach_bar()
+
+    def _attachment_payload(self) -> str:
+        chunks = []
+        budget = 7500
+        for a in self.attachments:
+            if a["kind"] == "text":
+                try:
+                    with open(a["path"], "r", encoding="utf-8", errors="replace") as fh:
+                        body = fh.read(6000)
+                    body = body[:max(500, budget)]
+                    budget -= len(body)
+                    chunks.append("--- ملف مرفق: %s ---\n%s%s"
+                                  % (a["name"], body,
+                                     "\n…(الباقي مقطوع، السيرفر بياخد 8000 حرف)"
+                                     if len(body) >= 6000 else ""))
+                except Exception as e:
+                    chunks.append("--- ملف مرفق: %s (مقدرتش أقراه: %s) ---" % (a["name"], e))
+            elif a["kind"] == "image":
+                chunks.append("[صورة مرفقة: %s — %d كيلوبايت]" % (a["name"], max(1, a["size"] // 1024)))
+            else:
+                chunks.append("[ملف مرفق: %s — %d كيلوبايت — %s]"
+                              % (a["name"], max(1, a["size"] // 1024), a["ext"] or "ملف"))
+        return "\n\n".join(chunks)
+
+    def _hotkey_loop(self):
+        codes = [0x11, 0x12, 0x51]  # Ctrl + Alt + Q
+        while not self._closing:
+            try:
+                if pc.hotkey_down(codes):
+                    self.q.put(("hotkey",))
+                    time.sleep(0.8)
+            except Exception:
+                pass
+            time.sleep(0.12)
 
     # ------------------------------------------------------------------- actions
     def open_action(self, action: str, params=None, from_chat=False):
@@ -660,6 +1208,43 @@ class GhaithApp(tk.Tk):
         warn = tk.Label(dlg, text="", bg=BG, fg=WARN, font=FONT_META, anchor="e",
                         wraplength=700)
         warn.pack(fill="x", padx=28, pady=(8, 0))
+
+        roots_lbl = tk.Label(dlg, text="", bg=BG, fg=DIM, font=FONT_META, anchor="e",
+                             justify="right", wraplength=600)
+        roots_lbl.pack(fill="x", padx=28, pady=(6, 0))
+
+        def refresh_roots():
+            extra = self.cfg.get("extra_roots") or []
+            roots_lbl.configure(text="مجلدات مسموحة إضافية: " +
+                                (" · ".join(extra) if extra else "مفيش"))
+
+        def add_root():
+            p = filedialog.askdirectory(parent=dlg, title="اختار فولدر يشتغل فيه غيث")
+            if not p:
+                return
+            extra = list(self.cfg.get("extra_roots") or [])
+            if p not in extra:
+                extra.append(p)
+            self.cfg["extra_roots"] = extra
+            config.save(self.cfg)
+            refresh_roots()
+
+        def clear_roots():
+            self.cfg["extra_roots"] = []
+            config.save(self.cfg)
+            refresh_roots()
+
+        refresh_roots()
+        rootbtns = tk.Frame(dlg, bg=BG)
+        rootbtns.pack(fill="x", padx=28, pady=(4, 0))
+        ar = tk.Label(rootbtns, text="أضف فولدر", bg=BG, fg=MUTED, font=FONT_META)
+        ar.pack(side="right")
+        hover(ar, BG, SURFACE)
+        ar.bind("<Button-1>", lambda e: add_root())
+        cr = tk.Label(rootbtns, text="مسح", bg=BG, fg=DIM, font=FONT_META)
+        cr.pack(side="right", padx=10)
+        hover(cr, BG, SURFACE)
+        cr.bind("<Button-1>", lambda e: clear_roots())
 
         btns = tk.Frame(dlg, bg=BG)
         btns.pack(fill="x", padx=28, pady=18)
@@ -756,7 +1341,7 @@ class GhaithApp(tk.Tk):
         dlg = tk.Toplevel(self)
         dlg.title("إعدادات غيث")
         dlg.configure(bg=BG)
-        dlg.geometry("680x500" if first_run else "680x460")
+        dlg.geometry("700x580" if first_run else "700x540")
         dlg.transient(self)
         dlg.grab_set()
 
@@ -836,8 +1421,8 @@ class GhaithApp(tk.Tk):
             if key and not config.key_ok(key):
                 messagebox.showwarning(
                     "غيث",
-                    "المفتاح لازم يبدأ بـghi ويكون %d حرف. اللي لصقته %d حرف."
-                    % (config.KEY_LEN, len(key)), parent=dlg)
+                    "المفتاح لازم يبدأ بـghi. اللي لصقته %d حرف ومش شكله مفتاح غيث."
+                    % len(key), parent=dlg)
                 return
             self.cfg["server"] = srv
             self.cfg["client_key"] = key
