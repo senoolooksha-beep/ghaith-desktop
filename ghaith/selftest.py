@@ -101,7 +101,10 @@ def run(server: str = "") -> dict:
             done["code"] = code
             done["stopped"] = stopped
 
-        argv = [sys.executable, "-c", "print('alpha'); print('beta')"]
+        if os.name == "nt":
+            argv = [os.environ.get("COMSPEC", "cmd.exe"), "/c", "echo alpha & echo beta"]
+        else:
+            argv = [sys.executable, "-c", "print('alpha'); print('beta')"]
         job = jobs.Job(argv, str(Path.home()), on_line=lines.append, on_done=on_done)
         job.start()
         for _ in range(200):
@@ -109,8 +112,9 @@ def run(server: str = "") -> dict:
                 break
             import time as _t
             _t.sleep(0.05)
-        ok = done.get("code") == 0 and lines[:2] == ["alpha", "beta"]
-        return ok, "lines=%s code=%s" % (lines[:3], done.get("code"))
+        got = [ln.strip() for ln in lines if ln.strip()][:2]
+        ok = done.get("code") == 0 and got == ["alpha", "beta"]
+        return ok, "lines=%s code=%s" % (got, done.get("code"))
 
     def _health():
         if not server:
