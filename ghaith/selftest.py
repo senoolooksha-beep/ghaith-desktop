@@ -1,0 +1,117 @@
+"""فحص ذاتي بيتشغل من الـexe نفسه (على ويندوز أو لينكس)."""
+from __future__ import annotations
+
+import os
+import platform
+import sys
+import tempfile
+from pathlib import Path
+
+
+def _check(name, fn):
+    try:
+        ok, detail = fn()
+    except Exception as exc:
+        ok, detail = False, "%s: %s" % (type(exc).__name__, exc)
+    return {"name": name, "ok": bool(ok), "detail": detail}
+
+
+def run(server: str = "") -> dict:
+    from . import bridge, config, gateway, secret
+
+    checks = []
+
+    def _python():
+        return True, "%s %s" % (platform.python_version(), platform.platform())
+
+    def _frozen():
+        return True, "frozen=%s exe=%s" % (bool(getattr(sys, "frozen", False)), sys.executable)
+
+    def _tk():
+        import tkinter
+        root = tkinter.Tk()
+        root.withdraw()
+        ver = root.tk.call("info", "patchlevel")
+        root.destroy()
+        return True, "tk %s" % ver
+
+    def _config_dir():
+        d = config.data_dir()
+        p = d / ".selftest"
+        p.write_text("ok", encoding="utf-8")
+        p.unlink()
+        return True, str(d)
+
+    def _secret():
+        token = "ghi_selftest_1234567890"
+        blob = secret.protect(token)
+        back = secret.unprotect(blob)
+        return back == token, "scheme=%s roundtrip=%s" % (blob.split(":")[0], back == token)
+
+    def _detect():
+        found = bridge.detect()
+        return True, "blender=%s godot=%s" % (found["blender"] or "-", found["godot"] or "-")
+
+    def _commands():
+        tmp = Path(tempfile.mkdtemp(dir=str(Path.home())))
+        blend = tmp / "scene.blend"
+        blend.write_bytes(b"BLENDER-selftest")
+        script = tmp / "job.py"
+        script.write_text("print('hi')", encoding="utf-8")
+        proj = tmp / "game"
+        proj.mkdir()
+        (proj / "project.godot").write_text("[application]\nconfig/name=\"t\"\n", encoding="utf-8")
+        tools = {"blender": sys.executable, "godot": sys.executable}
+        out = {}
+        for action, params in (
+            ("open_blend", {"blend": str(blend)}),
+            ("run_script", {"script": str(script), "blend": str(blend)}),
+            ("render", {"blend": str(blend), "start": 1, "end": 24, "out_dir": str(tmp / "r")}),
+            ("open_godot", {"project": str(proj)}),
+            ("godot_export", {"project": str(proj), "preset": "Windows Desktop",
+                              "out": str(tmp / "game.exe")}),
+        ):
+            built = bridge.build(action, params, tools)
+            assert built["argv"][0] == sys.executable, action
+            assert isinstance(built["preview"], str) and built["preview"], action
+            out[action] = built["argv"][1:]
+        return True, out
+
+    def _whitelist():
+        tmp = Path(tempfile.mkdtemp(dir=str(Path.home())))
+        blend = tmp / "x.blend"
+        blend.write_bytes(b"x")
+        try:
+            bridge.build("open_blend", {"blend": str(blend)}, {"blender": sys.executable})
+            allowed = bridge.is_allowed_path(blend)
+        except bridge.BridgeError:
+            allowed = bridge.is_allowed_path(blend)
+        try:
+            bridge.build("rm_rf", {}, {"blender": sys.executable})
+            rejected = False
+        except bridge.BridgeError:
+            rejected = True
+        return rejected, "unknown_action_rejected=%s tmp_path_allowed=%s" % (rejected, allowed)
+
+    def _health():
+        if not server:
+            return True, "skipped"
+        h = gateway.Gateway(server, "").health()
+        return bool(h.get("ok")), str(h)
+
+    checks.append(_check("python", _python))
+    checks.append(_check("frozen", _frozen))
+    checks.append(_check("tkinter", _tk))
+    checks.append(_check("config_dir", _config_dir))
+    checks.append(_check("secret", _secret))
+    checks.append(_check("detect_tools", _detect))
+    checks.append(_check("command_builders", _commands))
+    checks.append(_check("whitelist", _whitelist))
+    checks.append(_check("gateway_health", _health))
+
+    return {
+        "ok": all(c["ok"] for c in checks),
+        "version": config.VERSION,
+        "platform": platform.platform(),
+        "checks": checks,
+    }
