@@ -83,7 +83,7 @@ class GhaithApp(tk.Tk):
 
         self.title("غيث")
         self.configure(bg=BG)
-        self.geometry("1060x720+8+8" if demo else "1060x720+40+40")
+        self.geometry("1000x700+4+4" if demo else "1060x720+40+40")
         self.minsize(880, 560)
         self._icon()
 
@@ -245,7 +245,7 @@ class GhaithApp(tk.Tk):
     def _build_composer(self):
         wrap = tk.Frame(self, bg=BG)
         wrap.pack(side="bottom", fill="x")
-        self.composer = tk.Canvas(wrap, bg=BG, height=150, highlightthickness=0, bd=0)
+        self.composer = tk.Canvas(wrap, bg=BG, height=132, highlightthickness=0, bd=0)
         self.composer.pack(fill="x")
         self.composer.bind("<Configure>", lambda e: self._draw_composer())
 
@@ -274,7 +274,7 @@ class GhaithApp(tk.Tk):
         w = max(c.winfo_width(), 400)
         c.delete("bar")
         pad = 30
-        x1, y1, x2, y2 = pad, 14, w - pad, 104
+        x1, y1, x2, y2 = pad, 12, w - pad, 90
         rounded(c, x1, y1, x2, y2, 24, fill=SURFACE, outline=BORDER, tags="bar")
         # زرار الإرسال / الوقوف
         cx, cy, r = x1 + 30, (y1 + y2) // 2, 17
@@ -288,10 +288,10 @@ class GhaithApp(tk.Tk):
                           arrow="last", arrowshape=(7, 9, 4), tags="btn")
         # مساحة النص
         tx = cx + r + 14
-        c.coords(self._entry_win, tx, y1 + 14)
-        c.itemconfigure(self._entry_win, width=max(x2 - tx - 18, 120), height=58)
+        c.coords(self._entry_win, tx, y1 + 12)
+        c.itemconfigure(self._entry_win, width=max(x2 - tx - 18, 120), height=50)
         # سطر تحت
-        self.composer.create_text(w - pad, 120, text="Enter يبعت · Shift+Enter سطر جديد",
+        self.composer.create_text(w - pad, 108, text="Enter يبعت · Shift+Enter سطر جديد",
                                   fill=DIM, font=FONT_META, anchor="e", tags="bar")
 
     def _composer_click(self, event):
