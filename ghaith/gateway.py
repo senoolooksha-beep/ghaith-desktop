@@ -10,11 +10,25 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 import threading
 import urllib.error
 import urllib.request
 
 UA = "GhaithDesktop/1.0 (+windows)"
+
+
+class ToolCalls:
+    """الرد لما الموديل يطلب ينفّذ أداة على جهاز المستخدم."""
+
+    def __init__(self, calls):
+        self.calls = list(calls or [])
+
+    def __bool__(self):
+        return bool(self.calls)
+
+    def __repr__(self):
+        return "ToolCalls(%r)" % (self.calls,)
 
 
 class GatewayError(Exception):
@@ -123,12 +137,19 @@ class Gateway:
         on_delta=None,
         cancel: "threading.Event|None" = None,
         image: dict = None,
-    ) -> str:
+        tools=None,
+        tool_results=None,
+    ):
         payload = {
             "message": (message or "")[:self.MAX_TEXT],
             "history": list(history or []),
             "system": system or "",
         }
+        clean_tools = self.clean_tools(tools)
+        if clean_tools:
+            payload["tools"] = clean_tools
+        if tool_results:
+            payload["tool_results"] = list(tool_results)[:24]
         if image:
             # الصور بتروح على /chat بس، لأن /chat/stream بيتجاهلها
             payload["image"] = {"data": image.get("data", ""),
@@ -149,7 +170,48 @@ class Gateway:
                 continue
         raise GatewayError("السيرفر مش فيه مسار شات معروف.")
 
-    def _post_chat(self, path, data, on_delta, cancel) -> str:
+    @staticmethod
+    def clean_tools(tools) -> list:
+        """يقصّي الأدوات اللي شكلها مش مظبوط قبل ما تتبعت."""
+        out = []
+        for t in list(tools or [])[:24]:
+            if not isinstance(t, dict):
+                continue
+            name = str(t.get("name") or "")
+            if not re.match(r"^[A-Za-z_][A-Za-z0-9_.\-]{0,63}$", name):
+                continue
+            desc = str(t.get("description") or "")[:1024]
+            schema = t.get("parameters") or {"type": "object", "properties": {}}
+            try:
+                if len(json.dumps(schema, ensure_ascii=False)) > 5900:
+                    continue
+            except Exception:
+                continue
+            out.append({"name": name, "description": desc, "parameters": schema})
+        return out
+
+    @staticmethod
+    def _tool_calls_from(obj):
+        """لو الرد فيه tool_calls يرجّع ToolCalls، وإلا None."""
+        if not isinstance(obj, dict):
+            return None
+        calls = obj.get("tool_calls")
+        if not calls and obj.get("type") == "tool_call":
+            one = obj.get("tool_call")
+            calls = [one] if one else []
+        if not calls:
+            return None
+        good = []
+        for c in calls:
+            if not isinstance(c, dict):
+                continue
+            good.append({"id": str(c.get("id") or ""),
+                         "name": str(c.get("name") or ""),
+                         "args": c.get("args") or {},
+                         "thought_signature": c.get("thought_signature") or ""})
+        return ToolCalls(good) if good else None
+
+    def _post_chat(self, path, data, on_delta, cancel):
         req = urllib.request.Request(
             self.server + path, data=data, headers=self._headers(True), method="POST"
         )
@@ -184,6 +246,9 @@ class Gateway:
         if isinstance(data, dict):
             if data.get("error"):
                 raise GatewayError(str(data["error"]))
+            calls = Gateway._tool_calls_from(data)
+            if calls:
+                return calls
             reply = data.get("reply") or data.get("text") or ""
             if reply:
                 return str(reply)
@@ -225,6 +290,9 @@ class Gateway:
                     continue
                 if obj.get("error"):
                     raise GatewayError(str(obj["error"]))
+                calls = Gateway._tool_calls_from(obj)
+                if calls:
+                    return calls
                 delta = obj.get("delta") or obj.get("text") or ""
                 if delta:
                     parts.append(delta)
@@ -245,6 +313,13 @@ class Gateway:
                     except Exception:
                         pass
         text = "".join(parts)
+        if text.strip().startswith("{"):
+            try:
+                calls = Gateway._tool_calls_from(json.loads(text))
+            except Exception:
+                calls = None
+            if calls:
+                return calls
         if not text.strip():
             raise GatewayError("السيرفر قفل الرد من غير نص.")
         return text
