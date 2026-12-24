@@ -25,7 +25,7 @@ TEXT = "#e9eff8"
 MUTED = "#8b9bb4"
 ACCENT = "#3b82f6"
 ACCENT_DIM = "#1e3a63"
-USER_BG = "#132539"
+USER_BG = "#16324f"
 OK = "#22c55e"
 WARN = "#f59e0b"
 DANGER = "#ef4444"
@@ -45,10 +45,12 @@ def shape(text: str) -> str:
 
 
 class GhaithApp(tk.Tk):
-    def __init__(self, cfg: dict, demo: bool = False, autoclose_ms: int = 0):
+    def __init__(self, cfg: dict, demo: bool = False, autoclose_ms: int = 0,
+                 demo_action: str = ""):
         super().__init__()
         self.cfg = cfg
         self.demo = demo
+        self.demo_action = demo_action
         self.q = queue.Queue()
         self.history = []
         self.busy = False
@@ -61,7 +63,7 @@ class GhaithApp(tk.Tk):
 
         self.title("غيث — نسخة سطح المكتب")
         self.configure(bg=BG)
-        self.geometry("1000x680")
+        self.geometry("1000x690+8+8" if demo else "1000x680+30+30")
         self.minsize(820, 560)
         self._icon()
         self._style()
@@ -78,6 +80,10 @@ class GhaithApp(tk.Tk):
 
         if demo:
             self._fill_demo()
+            if demo_action:
+                self.after(1200, lambda: self.open_action(demo_action, {
+                    "blend": str(Path.home() / "Desktop" / "school.blend"),
+                    "start": 1, "end": 60}))
         if autoclose_ms:
             self.after(autoclose_ms, self._on_close)
 
@@ -271,6 +277,9 @@ class GhaithApp(tk.Tk):
         if self.cfg.get("last_tools"):
             self.tools.update({k: v for k, v in self.cfg["last_tools"].items() if v})
         self.rescan(silent=True)
+        if self.demo:
+            self.set_conn("ok", "متصل")
+            return
         if not config.is_configured(self.cfg):
             self.open_settings(first_run=True)
         else:
@@ -724,9 +733,10 @@ class GhaithApp(tk.Tk):
     # ---------------------------------------------------------------------- demo
     def _fill_demo(self):
         self.toggle_tools()
+        found = bridge.detect()
         self.tools = {
-            "blender": r"C:\Users\Ahmed.amen\Desktop\Blender 4.2\blender.exe",
-            "godot": r"C:\Users\Ahmed.amen\Desktop\Godot_v4.2-stable_win64.exe",
+            "blender": found.get("blender") or r"C:\Users\Ahmed.amen\Desktop\Blender 4.2\blender.exe",
+            "godot": found.get("godot") or r"C:\Users\Ahmed.amen\Desktop\Godot_v4.2-stable_win64.exe",
         }
         self._refresh_tool_labels()
         self.set_conn("ok", "متصل")
