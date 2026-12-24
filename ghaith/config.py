@@ -12,7 +12,7 @@ from pathlib import Path
 
 APP_NAME = "GhaithDesktop"
 APP_TITLE = "غيث"
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 DEFAULT_SERVER = "https://senoo99000.pythonanywhere.com"
 
 DEFAULT_SYSTEM = (
@@ -62,10 +62,20 @@ def default_config() -> dict:
     }
 
 
+def _candidate_files() -> list:
+    """ملف الإعدادات جنب البرنامج الأول، وبعدين مكان التخزين الافتراضي."""
+    out = []
+    for d in (base_dir() / "data", data_dir()):
+        f = d / "config.json"
+        if f not in out:
+            out.append(f)
+    return out
+
+
 def load() -> dict:
     cfg = default_config()
-    path = config_file()
-    if path.exists():
+    path = next((f for f in _candidate_files() if f.exists()), None)
+    if path is not None:
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
             if isinstance(raw, dict):
