@@ -249,6 +249,36 @@ def run(server: str = "") -> dict:
 
     checks.append(_check("godot_project", _godot))
 
+    def _tools_schema():
+        from . import tools as toolset
+        clean = gateway.Gateway.clean_tools(toolset.TOOLS)
+        names = [t["name"] for t in clean]
+        missing = [n for n in toolset.LABELS if n not in names]
+        ok = (len(clean) == len(toolset.TOOLS) and not missing
+              and all(t["description"] for t in clean))
+        return ok, "tools=%d missing=%s" % (len(clean), missing)
+
+    checks.append(_check("tools_schema", _tools_schema))
+
+    def _tools_live():
+        from . import tools as toolset
+        cfg = config.load()
+        if not config.key_ok(cfg.get("client_key", "")):
+            return True, "skipped (مفيش مفتاح في البيلد ده)"
+        gw = gateway.Gateway(cfg.get("server", "") or server, cfg.get("client_key", ""))
+        out = gw.chat("خد صورة للشاشة", [], "", None, None, tools=toolset.TOOLS)
+        if isinstance(out, gateway.ToolCalls):
+            c = out.calls[0]
+            res = {"id": c["id"], "name": c["name"], "args": c["args"],
+                   "thought_signature": c["thought_signature"],
+                   "result": {"ok": True, "output": "screenshot shown"}}
+            ans = gw.chat("", [], "", None, None, tools=toolset.TOOLS, tool_results=[res])
+            return isinstance(ans, str) and bool(ans.strip()), "call=%s answer=%s" % (
+                c["name"], (ans if isinstance(ans, str) else "")[:80])
+        return isinstance(out, str) and bool(out.strip()), "text-only: %s" % str(out)[:80]
+
+    checks.append(_check("tools_live", _tools_live))
+
     checks.append(_check("gateway_health", _health))
 
     return {
