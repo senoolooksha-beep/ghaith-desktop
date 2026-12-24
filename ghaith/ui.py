@@ -13,7 +13,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox
 
-from . import bridge, config, gateway, jobs, router
+from . import bridge, config, gateway, godot, jobs, router
 from . import files as filesmod
 from . import pc
 
@@ -117,7 +117,11 @@ class GhaithApp(tk.Tk):
                 self.after(1400, lambda: self.open_file_action("replace", {
                     "path": str(Path.home() / "Desktop" / "notes.txt"),
                     "old": "الأحمر", "new": "الأزرق"}))
-            if demo_action:
+            if demo_action == "godot_new":
+                self.after(1300, lambda: self.open_godot_new({
+                    "name": "لعبة القطة",
+                    "template": "لاعب بيتحرك بالأسهم"}))
+            elif demo_action:
                 self.after(1200, lambda: self.open_action(demo_action, {
                     "blend": str(Path.home() / "Desktop" / "school.blend"),
                     "start": 1, "end": 60}))
@@ -279,6 +283,8 @@ class GhaithApp(tk.Tk):
             ("open_blend", "افتح ملف .blend"),
             ("run_script", "شغّل سكربت بايثون"),
             ("render", "رندر فريمات"),
+            ("godot_new", "مشروع جودوت جديد"),
+            ("godot_add", "أضف مشهد أو سكربت"),
             ("open_godot", "افتح مشروع جودوت"),
             ("godot_export", "إكسبورت جودوت"),
         ):
@@ -551,16 +557,39 @@ class GhaithApp(tk.Tk):
             self._refresh_attach_bar()
         text = payload
 
-        intent = router.detect(text, self.tools)
+        intent = router.detect(text, self.tools, self.cfg)
         if intent:
-            action, params = intent
             self.add_user(text)
-            self.open_action(action, params, from_chat=True)
+            self._route_intent(intent)
             return
 
         self.add_user(text if len(text) < 1200 else text[:1200] + " …")
         self.history.append({"role": "user", "text": text})
         self._start_reply(text, image=image)
+
+    def _route_intent(self, intent):
+        """ينفّذ اختيار الموجّه: يعرض في الشات الأمر اللي فهمه، وبعدين يفتح التأكيد."""
+        label = intent.get("label") or intent.get("action") or intent.get("which") or ""
+        note = intent.get("note") or ""
+        params = intent.get("params") or {}
+        shown = params.get("path") or params.get("blend") or params.get("project") \
+            or params.get("script") or params.get("combo") or ""
+        line = "فهمت إنك عايز: %s" % label
+        if shown:
+            line += " — %s" % shown
+        if note:
+            line += "\n(%s)" % note
+        self.add_sys(line)
+        kind = intent.get("kind")
+        try:
+            if kind == "pc":
+                self.open_pc(intent["which"], params)
+            elif kind == "files":
+                self.open_file_action(intent["which"], params)
+            else:
+                self.open_action(intent["action"], params, from_chat=True)
+        except Exception as e:
+            self.add_err("مقدرتش أجهّز الأمر: %s" % e)
 
     def _set_busy(self, busy: bool):
         self.busy = busy
@@ -827,7 +856,8 @@ class GhaithApp(tk.Tk):
         return True
 
     # --------------------------------------------------------- حركات الكمبيوتر
-    def open_pc(self, which: str):
+    def open_pc(self, which: str, preset: dict = None):
+        preset = preset or {}
         if not pc.IS_WINDOWS:
             messagebox.showwarning("غيث", "التحكم في الكمبيوتر بيشتغل على ويندوز بس.")
             return
@@ -849,8 +879,8 @@ class GhaithApp(tk.Tk):
                 self._log("الماوس اتحرك لـ (%d, %d)" % (px, py))
 
             self._dialog("حرّك الماوس", "اكتب مكان المؤشر على الشاشة.",
-                         [{"key": "x", "label": "س (X)", "default": "400"},
-                          {"key": "y", "label": "ص (Y)", "default": "300"}],
+                         [{"key": "x", "label": "س (X)", "default": str(preset.get("x", "400"))},
+                          {"key": "y", "label": "ص (Y)", "default": str(preset.get("y", "300"))}],
                          preview, run)
 
         elif which == "click":
@@ -869,9 +899,11 @@ class GhaithApp(tk.Tk):
 
             self._dialog("دوس كليك", "بيستخدم مكان الماوس الحالي.",
                          [{"key": "button", "label": "الزرار", "kind": "choice",
-                           "choices": ["left", "right"], "default": "left"},
+                           "choices": ["left", "right"],
+                           "default": preset.get("button", "left")},
                           {"key": "double", "label": "دبل كليك", "kind": "choice",
-                           "choices": ["لا", "أيوه"], "default": "لا"}],
+                           "choices": ["لا", "أيوه"],
+                           "default": preset.get("double", "لا")}],
                          preview, run)
 
         elif which == "type":
@@ -891,7 +923,7 @@ class GhaithApp(tk.Tk):
 
             self._dialog("اكتب نص", "بيتكتب في النافذة اللي عليها التركيز.",
                          [{"key": "text", "label": "النص", "kind": "multiline",
-                           "height": 8, "default": ""}],
+                           "height": 8, "default": preset.get("text", "")}],
                          preview, run)
 
         elif which == "keys":
@@ -911,7 +943,8 @@ class GhaithApp(tk.Tk):
                 self._log("ضغط %s" % v["combo"])
 
             self._dialog("اضغط زراير", "اكتب الاختصار بعلامة + بين الزراير.",
-                         [{"key": "combo", "label": "الاختصار", "default": "ctrl+s"}],
+                         [{"key": "combo", "label": "الاختصار",
+                           "default": preset.get("combo", "ctrl+s")}],
                          preview, run)
 
         elif which == "shot":
@@ -944,8 +977,101 @@ class GhaithApp(tk.Tk):
                 self._log("فتح: %s" % v["path"])
 
             self._dialog("افتح ملف أو برنامج", "بيفتح بالبرنامج الافتراضي.",
-                         [{"key": "path", "label": "المسار", "kind": "file"}],
+                         [{"key": "path", "label": "المسار", "kind": "file",
+                           "default": preset.get("path", "")}],
                          preview, run)
+
+    # ------------------------------------------------------- بناء مشاريع جودوت
+    def open_godot_new(self, preset: dict = None):
+        preset = preset or {}
+        labels = [v[0] for v in godot.TEMPLATES.values()]
+        by_label = {v[0]: k for k, v in godot.TEMPLATES.items()}
+        try:
+            home_root = str(filesmod.default_roots()[0])
+        except Exception:
+            home_root = str(Path.home())
+
+        def preview(v):
+            name = v["name"].strip()
+            if not name:
+                return "—", False, "اكتب اسم المشروع."
+            target = Path(v["dir"] or home_root) / name
+            body = "هيتعمل مشروع في:\n%s\n\nالملفات:\n" % target
+            body += "\n".join("  " + f for f in
+                              ("project.godot", "scenes/main.tscn", "scripts/main.gd",
+                               "README.txt"))
+            return body, True, "القالب: %s" % v["template"]
+
+        def run(v):
+            try:
+                info = godot.new_project(self.cfg, v["dir"], v["name"],
+                                         by_label.get(v["template"], "2d"))
+            except Exception as e:
+                self.add_err(str(e))
+                return
+            self.add_sys("المشروع اتعمل: %s" % info["dir"])
+            for f in info["tree"]:
+                self._append("  %s\n" % f, ("out",))
+            self._log("عمل مشروع جودوت «%s» (%d ملف)" % (info["name"], len(info["files"])))
+            if v.get("open") == "أيوه":
+                if not self.tools.get("godot"):
+                    self.add_err("المشروع جاهز، بس مش لاقي جودوت. حدد مساره من القائمة.")
+                    return
+                try:
+                    built = bridge.build("open_godot", {"project": info["dir"]}, self.tools)
+                except Exception as e:
+                    self.add_err(str(e))
+                    return
+                self._run_built("open_godot", built)
+
+        self._dialog("مشروع جودوت جديد",
+                     "بيكتب ملفات المشروع بالصيغة الرسمية (config_version=5) وبعدها يفتحه.",
+                     [{"key": "dir", "label": "الفولدر", "kind": "dir",
+                       "default": preset.get("dir") or home_root},
+                      {"key": "name", "label": "اسم المشروع",
+                       "default": preset.get("name", "")},
+                      {"key": "template", "label": "القالب", "kind": "choice",
+                       "choices": labels, "default": preset.get("template") or labels[0]},
+                      {"key": "open", "label": "افتح في جودوت", "kind": "choice",
+                       "choices": ["أيوه", "لا"], "default": "أيوه"}],
+                     preview, run)
+
+    def open_godot_add(self, preset: dict = None):
+        preset = preset or {}
+
+        def preview(v):
+            if not v["project"]:
+                return "—", False, "اختار فولدر المشروع."
+            if not v["name"].strip():
+                return "—", False, "اكتب اسم المشهد أو السكربت."
+            sub = "scenes" if v["kind"] == "مشهد" else "scripts"
+            ext = ".tscn" if v["kind"] == "مشهد" else ".gd"
+            return ("هيتضاف: %s\nجوه المشروع: %s"
+                    % (Path(v["project"]) / sub / (v["name"].strip() + ext), v["project"]),
+                    True, "")
+
+        def run(v):
+            try:
+                if v["kind"] == "مشهد":
+                    info = godot.add_scene(self.cfg, v["project"], v["name"])
+                else:
+                    info = godot.add_script(self.cfg, v["project"], v["name"])
+            except Exception as e:
+                self.add_err(str(e))
+                return
+            self.add_sys("اتضاف: %s" % info["path"])
+            for f in info["tree"]:
+                self._append("  %s\n" % f, ("out",))
+            self._log("ضاف %s في مشروع جودوت" % Path(info["path"]).name)
+
+        self._dialog("أضف مشهد أو سكربت",
+                     "بيضيف ملف جوه مشروع جودوت موجود.",
+                     [{"key": "project", "label": "المشروع", "kind": "dir",
+                       "default": preset.get("project", "")},
+                      {"key": "kind", "label": "النوع", "kind": "choice",
+                       "choices": ["مشهد", "سكربت"], "default": "مشهد"},
+                      {"key": "name", "label": "الاسم", "default": preset.get("name", "")}],
+                     preview, run)
 
     # ----------------------------------------------------------- ملفات الجهاز
     def open_file_action(self, which: str, preset: dict = None):
@@ -1134,6 +1260,10 @@ class GhaithApp(tk.Tk):
     # ------------------------------------------------------------------- actions
     def open_action(self, action: str, params=None, from_chat=False):
         params = dict(params or {})
+        if action == "godot_new":
+            return self.open_godot_new(params)
+        if action == "godot_add":
+            return self.open_godot_add(params)
         if action in ("open_blend", "run_script", "render") and not self.tools.get("blender"):
             messagebox.showwarning("غيث", "مش لاقي بلندر. حدد مساره من القائمة الأول.")
             return
