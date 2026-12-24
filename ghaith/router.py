@@ -216,6 +216,19 @@ def detect(text: str, tools: dict = None, cfg: dict = None):
     t = norm(raw)
     if not t:
         return None
+
+    # رسالة طويلة أو متعددة السطور أو فيها ماركداون/قوايم/كود: دي كلام، مش أمر.
+    if len(raw) > 160 or "\n" in raw.strip() or "\r" in raw:
+        return None
+    if any(mark in raw for mark in ("```", "###", "##", "**", "\t", "•", "- ", "* ")):
+        return None
+    # أي سؤال في الرسالة: نخليه للشات
+    if "؟" in raw or "?" in raw:
+        return None
+
+    # الفعل لازم يكون في أول كام كلمة، مش مجرد موجود في نص الكلام
+    head = " ".join(t.split()[:4])
+
     path = _path_in(raw)
     quoted = _quoted(raw)
     fname = _file_token(raw)
@@ -225,27 +238,26 @@ def detect(text: str, tools: dict = None, cfg: dict = None):
         return None
 
     # ---------------------------------------------------------- الكمبيوتر
-    if _has(t, "سكرين شوت", "screenshot", "صوره للشاشه", "صور الشاشه", "صورة الشاشه",
-            "صورلي الشاشه", "خد صوره", "التقط الشاشه"):
+    if _has(head, "سكرين شوت", "screenshot", "صوره للشاشه", "صور الشاشه", "صورة الشاشه",
+            "صورلي الشاشه", "خد صوره", "التقط الشاشه", "صور"):
         return _pc("shot", {})
 
-    if _has(t, "الماوس", "mouse", "المؤشر") and _has(t, "حرك", "انقل", "ودي", "روح", "move"):
+    if _has(head, "حرك", "انقل", "ودي", "move") and _has(t, "الماوس", "mouse", "المؤشر"):
         nums = re.findall(r"-?\d+", t)
         if len(nums) >= 2:
             return _pc("move", {"x": nums[0], "y": nums[1]})
         return _pc("move", {}, "مفيش إحداثيات في الرسالة، اكتب س وص بنفسك.")
 
-    if _has(t, "كليك", "click", "دوس بالماوس", "دوسه بالماوس") or \
-            (_has(t, "دوس") and not _has(t, "دوس ملف", "دوس فولدر")):
+    if _has(head, "كليك", "click", "دوس", "دوسه"):
         button = "right" if _has(t, "يمين", "right") else "left"
         double = "أيوه" if _has(t, "دبل", "double", "مرتين") else "لا"
         return _pc("click", {"button": button, "double": double})
 
-    if _has(t, "اضغط", "press", "اختصار") and _COMBO.search(t):
+    if _has(head, "اضغط", "press") and _COMBO.search(t):
         m = _COMBO.search(t)
         return _pc("keys", {"combo": m.group(1).replace(" ", "")})
 
-    if _has(t, "اكتب") and not _has(t, "اكتب ملف", "اكتب فايل"):
+    if _has(head, "اكتب") and not _has(t, "اكتب ملف", "اكتب فايل"):
         body = ""
         if ":" in raw:
             body = raw.split(":", 1)[1].strip()
@@ -259,12 +271,13 @@ def detect(text: str, tools: dict = None, cfg: dict = None):
     # ---------------------------------------------------------- الملفات
     target = path or (quoted if quoted else fname)
 
-    if _has(t, "استبدل", "replace") and not _has(t, "بدل الماوس"):
+    if _has(head, "استبدل", "replace") and not _has(t, "بدل الماوس"):
         hit = _resolve_file(target, cfg, (".txt", ".md", ".py", ".json", ".csv", ".ini"))
         return _files("replace", {"path": hit},
                       "" if hit else "حدد الملف اللي عايز تعدله.")
 
-    if _has(t, "اعمل فولدر", "انشئ فولدر", "فولدر جديد", "mkdir"):
+    if _has(head, "اعمل فولدر", "انشئ فولدر", "فولدر", "mkdir") and \
+            _has(t, "فولدر", "folder", "mkdir"):
         name = path or quoted or (_candidates(t) or [""])[0]
         if name and not (re.match(r"^[A-Za-z]:\\", name) or Path(name).is_absolute()):
             try:
@@ -273,18 +286,18 @@ def detect(text: str, tools: dict = None, cfg: dict = None):
                 pass
         return _files("mkdir", {"path": name}, "" if name else "اكتب اسم الفولدر.")
 
-    if _has(t, "اقرا", "read", "محتوى الملف", "وريني الملف", "افتحلي الملف"):
+    if _has(head, "اقرا", "read", "وريني", "افتحلي"):
         hit = _resolve_file(target, cfg,
                             (".txt", ".md", ".py", ".json", ".csv", ".log", ".ini"))
         if hit:
             return _files("read", {"path": hit})
         return _files("read", {}, "مش لاقي الملف ده في مجلداتك، حدده بنفسك.")
 
-    if _has(t, "اعرض فولدر", "ايه في فولدر", "محتويات الفولدر", "list"):
+    if _has(head, "اعرض", "list", "ايه") and _has(t, "فولدر", "folder"):
         hit = path or quoted or _resolve_project_any(_candidates(t), cfg)
         return _files("list", {"path": hit})
 
-    if _has(t, "اكتب ملف", "اكتب فايل", "احفظ ملف"):
+    if _has(head, "اكتب ملف", "اكتب فايل", "احفظ"):
         hit = path or quoted or fname
         return _files("write", {"path": hit},
                       "" if hit else "اكتب مسار الملف اللي عايز تعمله.")
@@ -293,11 +306,11 @@ def detect(text: str, tools: dict = None, cfg: dict = None):
     wants_godot = _has(t, "جودوت", "جودو") or _latin(t, "godot")
     wants_blender = _has(t, "بلندر") or _latin(t, "blender")
     wants_project = _has(t, "مشروع", "بروجكت") or _latin(t, "project")
-    wants_open = _has(t, "افتح", "شغل", "ابدأ") or _latin(t, "open") or _latin(t, "run")
-    wants_export = _has(t, "اكسبورت", "اصدر", "بني", "ابني") or _latin(t, "export")
+    wants_open = _has(head, "افتح", "شغل", "ابدأ", "open", "run")
+    wants_export = _has(head, "اكسبورت", "export", "اصدر", "بني", "ابني")
 
-    wants_new = _has(t, "جديد", "جديده", "اعمل", "انشئ", "اعملي", "new") or _latin(t, "new")
-    wants_add = _has(t, "ضيف", "اضف", "أضف", "زود", "add") or _latin(t, "add")
+    wants_new = _has(head, "اعمل", "انشئ", "اعملي", "new", "جديد")
+    wants_add = _has(head, "ضيف", "اضف", "أضف", "زود", "add")
 
     if wants_add and _has(t, "مشهد", "سكريبت", "script", "scene"):
         kind = "مشهد" if _has(t, "مشهد", "scene") else "سكريبت"
