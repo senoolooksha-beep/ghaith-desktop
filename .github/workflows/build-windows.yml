@@ -91,6 +91,11 @@ jobs:
           Shot 'window-confirm.png'
           if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
 
+          $p = Start-Process -FilePath $exe -ArgumentList '--demo','--demo-action','godot_new' -PassThru
+          Start-Sleep -Seconds 12
+          Shot 'window-godot.png'
+          if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+
           $p = Start-Process -FilePath $exe -ArgumentList '--demo','--demo-run' -PassThru
           Start-Sleep -Seconds 11
           Shot 'window-job.png'
