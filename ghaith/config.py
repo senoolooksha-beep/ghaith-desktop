@@ -12,7 +12,7 @@ from pathlib import Path
 
 APP_NAME = "GhaithDesktop"
 APP_TITLE = "غيث"
-VERSION = "1.1.1"
+VERSION = "1.1.2"
 DEFAULT_SERVER = "https://senoo99000.pythonanywhere.com"
 
 DEFAULT_SYSTEM = (
