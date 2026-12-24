@@ -161,6 +161,16 @@ class GhaithApp(tk.Tk):
         hover(self.btn_settings, BG, SURFACE)
         self.btn_settings.bind("<Button-1>", lambda e: self.open_settings())
 
+        # زرار وقف أحمر ظاهر على طول
+        self.btn_stop = tk.Label(left, text="\u25a0  وقّف", bg="#d64550", fg="#ffffff",
+                                 font=FONT_UI, padx=12, pady=3, cursor="hand2")
+        self.btn_stop.pack(side="left", padx=(16, 4))
+        self.btn_stop.bind("<Button-1>", lambda e: self._stop_click())
+
+    def _stop_click(self):
+        self.stop_all()
+        self.add_sys("وقفت كل حاجة. مفيش أي أمر هيتنفذ.")
+
     def _build_main(self):
         self.main = tk.Frame(self, bg=BG)
         self.main.pack(side="top", fill="both", expand=True)
