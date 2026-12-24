@@ -26,7 +26,7 @@ class Cancelled(GatewayError):
 
 def _friendly_status(status: int, body: str) -> str:
     if status == 401:
-        return "المفتاح مش مقبول. اتأكد من مفتاح غيث في الإعدادات."
+        return "المفتاح مش مقبول. افتح الإعدادات ودوس «اختبر المفتاح»."
     if status == 403:
         return "الحساب مش مسموح له بالمفتاح ده."
     if status == 404:
@@ -76,6 +76,12 @@ class Gateway:
             raise GatewayError("مش قادر أوصل للسيرفر: %s" % getattr(e, "reason", e))
         except Exception as e:
             raise GatewayError("مش قادر أوصل للسيرفر: %s" % e)
+
+    def quick_check(self) -> str:
+        """يتأكد إن المفتاح شغال برد حقيقي قصير. بيرفع GatewayError لو مش مقبول."""
+        payload = {"message": "اختبار", "history": [], "system": "رد بكلمة واحدة: تم"}
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        return self._post_chat("/chat", data, None, None)
 
     # ------------------------------------------------------------------- chat
     def chat(
