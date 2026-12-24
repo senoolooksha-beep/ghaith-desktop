@@ -116,6 +116,26 @@ def run(server: str = "") -> dict:
         ok = done.get("code") == 0 and got == ["alpha", "beta"]
         return ok, "lines=%s code=%s" % (got, done.get("code"))
 
+    def _config_roundtrip():
+        """المفتاح بيتخزن مشفّر وبيترجع مقروء. الغلطة هنا كانت بتخلي كل الطلبات 401."""
+        from . import config as c
+        tmp = Path(tempfile.mkdtemp(dir=str(Path.home())))
+        real_base = c.base_dir
+        c.base_dir = lambda: tmp
+        try:
+            cfg = c.default_config()
+            cfg["server"] = "https://example.invalid"
+            cfg["client_key"] = "ghi_selftest_roundtrip_0001"
+            c.save(cfg)
+            raw = (tmp / "data" / "config.json").read_text(encoding="utf-8")
+            back = c.load()
+            stored_plain = "ghi_selftest_roundtrip_0001" in raw
+            same = back["client_key"] == cfg["client_key"]
+            return (same and not stored_plain,
+                    "stored_plain=%s loaded_plain=%s" % (stored_plain, same))
+        finally:
+            c.base_dir = real_base
+
     def _health():
         if not server:
             return True, "skipped"
@@ -131,6 +151,7 @@ def run(server: str = "") -> dict:
     checks.append(_check("command_builders", _commands))
     checks.append(_check("whitelist", _whitelist))
     checks.append(_check("job_stream", _job_stream))
+    checks.append(_check("config_roundtrip", _config_roundtrip))
     checks.append(_check("gateway_health", _health))
 
     return {
