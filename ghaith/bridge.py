@@ -20,6 +20,8 @@ ACTIONS = {
     "render": "رندر مقطع فريمات",
     "open_godot": "افتح مشروع جودوت",
     "godot_export": "اعمل إكسبورت لمشروع جودوت",
+    "godot_new": "مشروع جودوت جديد",
+    "godot_add": "أضف مشهد أو سكربت لمشروع جودوت",
 }
 
 WRITE_ACTIONS = {"render", "godot_export"}
