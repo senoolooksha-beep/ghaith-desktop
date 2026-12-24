@@ -27,11 +27,11 @@ def _selftest(out_path: str = "", server: str = "") -> int:
     return 0 if result.get("ok") else 1
 
 
-def _gui(demo: bool, autoclose: int, out_path: str) -> int:
+def _gui(demo: bool, autoclose: int, out_path: str, demo_action: str = "") -> int:
     from ghaith import config, ui
 
     cfg = config.load()
-    app = ui.GhaithApp(cfg, demo=demo, autoclose_ms=autoclose)
+    app = ui.GhaithApp(cfg, demo=demo, autoclose_ms=autoclose, demo_action=demo_action)
     if out_path:
         try:
             with open(out_path, "w", encoding="utf-8") as fh:
@@ -51,13 +51,14 @@ def main(argv=None) -> int:
     ap.add_argument("--server", default="", help="سيرفر للفحص")
     ap.add_argument("--demo", action="store_true", help="واجهة بمحادثة تجريبية")
     ap.add_argument("--autoclose", type=int, default=0, help="يقفل بعد كذا مللي ثانية")
+    ap.add_argument("--demo-action", default="", help="يفتح نافذة تأكيد أمر للتجربة")
     args = ap.parse_args(argv)
 
     if args.selftest:
         return _selftest(args.out, args.server)
 
     try:
-        return _gui(args.demo, args.autoclose, args.out)
+        return _gui(args.demo, args.autoclose, args.out, args.demo_action)
     except Exception:
         detail = traceback.format_exc()
         try:
