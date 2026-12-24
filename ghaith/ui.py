@@ -421,11 +421,11 @@ class GhaithApp(tk.Tk):
             try:
                 gw.quick_check()
                 self.q.put(("conn", "ok", "متصل"))
-            except Exception:
+            except Exception as e:
                 self.q.put(("conn", "bad", "المفتاح مش مقبول"))
                 self.q.put(("sys_line",
-                            "المفتاح مش مقبول. الملف اللي بيتقرا منه: %s"
-                            % config.used_config_path()))
+                            "المفتاح مش مقبول (%s). الملف: %s · رد السيرفر: %s"
+                            % (gw.describe_key(), config.used_config_path(), str(e)[:120])))
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -778,7 +778,7 @@ class GhaithApp(tk.Tk):
             return v
 
         v_server = row("عنوان السيرفر", "server", self.cfg.get("server") or config.DEFAULT_SERVER)
-        v_key = row("مفتاح غيث", "key", secret.unprotect(self.cfg.get("client_key", "")))
+        v_key = row("مفتاح غيث", "key", self.cfg.get("client_key", ""))
         v_name = row("اسمك", "name", self.cfg.get("name", ""))
 
         used = config.used_config_path()
@@ -816,7 +816,9 @@ class GhaithApp(tk.Tk):
                     self.q.put(("test_result", True, "السيرفر شغال · المفتاح مقبول"))
                 except Exception as e:
                     self.q.put(("conn", "bad", "المفتاح مش مقبول"))
-                    self.q.put(("test_result", False, "السيرفر شغال · المفتاح مش مقبول: %s" % e))
+                    self.q.put(("test_result", False,
+                                "السيرفر شغال · المفتاح مش مقبول (%s): %s"
+                                % (gw.describe_key(), str(e)[:120])))
 
             threading.Thread(target=work, daemon=True).start()
 
