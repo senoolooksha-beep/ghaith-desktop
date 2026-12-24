@@ -231,6 +231,32 @@ def run(server: str = "") -> dict:
 
     checks.append(_check("router", _router))
 
+    def _router_long():
+        from . import router
+        prompt = (
+            "عايز أعمل لعبة بسيطة في جودوت اسمها القطة الشقية.\n\n"
+            "## الفكرة\n"
+            "لاعب بيتحرك بالأسهم ويجمع نجوم، وكل ما يجمع 5 نجوم يزود السرعة.\n"
+            "- شاشة بداية فيها اسم اللعبة وزرار ابدأ\n"
+            "- صوت بسيط لما يجمع نجمة\n"
+            "- عداد نقاط فوق\n\n"
+            "## الشكل\n"
+            "خلفية داكنة، والنجوم صفرا. عايز الكود يكون مقسوم على سكربتات صغيرة.\n"
+            "بعدين عايز أعرف إزاي أضيف مراحل، ودوس كليك مش مهم هنا.\n"
+        )
+        hit = router.detect(prompt, {}, {})
+        if hit is not None:
+            return False, "رسالة طويلة اتقرت كأمر: %s" % (hit.get("label"),)
+        short = router.detect("دوس كليك", {}, {})
+        if not short or short.get("which") != "click":
+            return False, "الأمر القصير بقى مش بيتفهم: %r" % (short,)
+        question = router.detect("دوس كليك إزاي؟", {}, {})
+        if question is not None:
+            return False, "سؤال اتحوّل لأمر: %s" % (question.get("label"),)
+        return True, "long=%d chars → chat · short → click · question → chat" % len(prompt)
+
+    checks.append(_check("router_long_prompt", _router_long))
+
     def _godot():
         import tempfile
         from pathlib import Path
